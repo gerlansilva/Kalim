@@ -21,7 +21,7 @@ export interface ParsedArticle {
 
 const ABSTRACT_RE = /^(abstract|resumo|resumen|résumé)\b[\s.:—–-]*(.*)$/i;
 const KEYWORDS_RE = /^(key\s*-?words?|palavras[\s-]*chave|palabras[\s-]*clave|mots[\s-]*clés|index terms)\s*[:—–-]\s*(.*)$/i;
-const REFS_RE = /^(\d+\.?\s*)?(references|referências|referencias|bibliography|bibliografia|literatura citada)\s*$/i;
+const REFS_RE = /^(\d+(\.\d+)*\.?\s*)?(references?|refer[êe]ncias?( bibliogr[áa]ficas?)?|bibliographic references|bibliograf[íi]a( consultada| citada)?|obras citadas|literatura citada|works cited)\s*[:.]?\s*$/i;
 const SECTION_RE = /^(\d+(\.\d+)*\.?\s+)?(introduction|introdução|introducción|background|methods?|método|metodologia|1\.?\s)/i;
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').replace(/(\p{L})- (\p{Ll})/gu, '$1$2').trim();
@@ -48,6 +48,7 @@ export function splitReferencesPaged(lines: string[], pages: number[] = []): { t
     /^(_{3,}|[—–-]{3,})/.test(l) ||
     /^\d{1,3}[.)]\s+\p{Lu}/u.test(l) ||
     (/[.\d)]$/.test(prev) && /^\p{Lu}[\p{L}'’-]+,\s+(\p{Lu}\.|\p{Lu}\p{Ll}+)/u.test(l)) ||
+    (/[.\d)]$/.test(prev) && /^(\p{Lu}{2,}[\p{L}'’-]*\s+){0,3}\p{Lu}{2,}[\p{L}'’-]*,\s+\p{Lu}/u.test(l)) ||
     (/[.\d)]$/.test(prev) && /^\p{Lu}[\p{L}'’-]+\s+\p{Lu}{1,3}[,.]/u.test(l));
   lines.forEach((raw, idx) => {
     const l = raw.trim();
@@ -162,6 +163,15 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
     const paged = splitReferencesPaged(body, bodyPages);
     res.references = paged.map((r) => r.text);
     res.referencePages = paged.map((r) => r.page);
+  }
+
+  // resumo e palavras-chave na mesma linha: separa
+  if (res.abstract) {
+    const m = /\s(palavras[\s-]*chave|keywords?|palabras[\s-]*clave)\s*[:—–-]\s*(.+)$/i.exec(res.abstract);
+    if (m) {
+      res.abstract = res.abstract.slice(0, m.index).trim();
+      if (!res.keywords.length) res.keywords = splitKeywords(m[2]);
+    }
   }
 
   const text = lines.slice(0, 80).map((l) => l.text).join(' ');

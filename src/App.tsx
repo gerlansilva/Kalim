@@ -940,6 +940,33 @@ export default function App() {
     return adapter.getAttachmentBlob(attachment);
   }, []);
 
+  const extractRefsFromPdf = useCallback(
+    async (item: Item): Promise<void> => {
+      const att = item.attachments[0];
+      if (!att) return;
+      toast('info', 'Lendo as referências do PDF…');
+      try {
+        const blob = await loadAttachmentBlob(att);
+        const { extractPdfInfo } = await import('./lib/pdf');
+        const info = await extractPdfInfo(new File([blob], att.name || 'artigo.pdf', { type: 'application/pdf' }));
+        const refs = info.parsed?.references ?? [];
+        if (!refs.length) {
+          toast('info', 'Não achei a lista de referências. Abra o PDF, selecione o texto delas e use o ícone de lista.');
+          return;
+        }
+        const pages = info.parsed?.referencePages;
+        await commit((lib) => ({
+          ...lib,
+          items: lib.items.map((x) => (x.id === item.id ? { ...x, references: refs, refPages: pages, modified: nowIso() } : x)),
+        }));
+        toast('success', `${refs.length} referências lidas do PDF.`);
+      } catch (e) {
+        toast('error', e instanceof Error ? e.message : 'Não consegui ler o PDF.');
+      }
+    },
+    [commit, loadAttachmentBlob, toast],
+  );
+
   const createFolder = useCallback(async (parent: string, name: string) => {
     const clean = name.trim().replace(/\//g, '-');
     if (!clean) return;
@@ -1494,7 +1521,7 @@ export default function App() {
         ? FACET_LABELS[facets[0]]
         : facets.length > 1
           ? 'Filtros combinados'
-          : 'Todos os itens';
+          : 'Biblioteca';
   const headingDetail =
     facets.length > 1 || (facets.length === 1 && (tagFilter || folder)) ? ` · ${facets.map((f) => FACET_LABELS[f]).join(' + ')}` : '';
   const mobileFacetValue = facets.length === 1 ? facets[0] : 'all';
@@ -1518,24 +1545,6 @@ export default function App() {
         </div>
 
       <div className="view-tabs" role="tablist" aria-label="Visões">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={centerTab === 'library'}
-          className={'view-tab' + (centerTab === 'library' ? ' active' : '')}
-          onClick={() => setCenterTab('library')}
-        >
-          <Icon name="book" size={14} /> Biblioteca
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={centerTab === 'matrix'}
-          className={'view-tab' + (centerTab === 'matrix' ? ' active' : '')}
-          onClick={openMatrix}
-        >
-          <Icon name="columns" size={14} /> Fichamento
-        </button>
         {docs.map((d) => {
           const it = library.items.find((x) => x.id === d.itemId);
           if (!it) return null;
@@ -1650,7 +1659,7 @@ export default function App() {
                   title="Mostrar todos os status de leitura"
                 >
                   <Icon name="book" size={15} />
-                  <span>Todos os itens</span>
+                  <span>Biblioteca</span>
                   <em>{counts.all}</em>
                 </button>
                 {STATUS_FACETS.map((id) => (
@@ -1671,6 +1680,15 @@ export default function App() {
                     <em>{counts[id]}</em>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className={'side-item' + (centerTab === 'matrix' ? ' active' : '')}
+                  onClick={openMatrix}
+                  title="Fichamento"
+                >
+                  <Icon name="columns" size={15} />
+                  <span>Fichamento</span>
+                </button>
               </nav>
             </div>
 
@@ -1945,6 +1963,7 @@ export default function App() {
           onOpenAttachment={openAttachment}
           onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(selectedId); }}
           onFindPdf={(it) => void findPdfFor(it)}
+          onExtractRefs={extractRefsFromPdf}
           onToggleFilter={toggleFilter}
           onResolveMatch={resolveMatch}
           isFilterActive={isFilterActive}
@@ -2177,6 +2196,28 @@ export default function App() {
                 onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
                 onExtractRefs={(refs, pg) => addRefsToItem(vItem.id, refs, pg)}
                 initialFind={viewer.find}
+                rightPane={
+                  <ItemDetail
+                    item={vItem}
+                    resetToken={reloadNonce}
+                    mode={mode}
+                    busy={!!busy}
+                    embedded
+                    onSave={saveItem}
+                    onEnrich={handleSingleEnrich}
+                    onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
+                    onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
+                    onOpenAttachment={openAttachment}
+                    onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(vItem.id); }}
+                    onFindPdf={(it) => void findPdfFor(it)}
+                    onExtractRefs={extractRefsFromPdf}
+                    onToggleFilter={toggleFilter}
+                    onResolveMatch={resolveMatch}
+                    isFilterActive={isFilterActive}
+                    folders={folders}
+                    onToast={toast}
+                  />
+                }
                 onClose={() => closeDocsWhere((x) => docKey(x) === docKey(viewer))}
               />
             </Suspense>

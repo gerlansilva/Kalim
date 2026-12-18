@@ -1,5 +1,5 @@
 import { splitReferences } from '../lib/pdfparse';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { pdfjs } from '../lib/pdfjs';
 import { COLOR_ORDER, categoryNames, type CategoryNames } from '../lib/categories';
 import { flattenOutline, searchPages, type OutlineEntry, type PdfSearchResult } from '../lib/pdfnav';
@@ -39,6 +39,8 @@ interface PdfViewerProps {
   onExtractRefs?: (refs: string[], page: number) => number;
   /** Texto de uma referência a destacar na página inicial. */
   initialFind?: string;
+  /** Painel da direita (informações do artigo, editáveis). */
+  rightPane?: ReactNode;
   onClose: () => void;
 }
 
@@ -191,79 +193,10 @@ function AnnotationCard({
   );
 }
 
-function openAccessLabel(item: Item): string {
-  const oa = item.openAccess;
-  if (!oa) return '—';
-  if (!oa.isOa) return 'Não';
-  return oa.status ? oa.status.toUpperCase() : 'Sim';
-}
 
 /** Painel discreto da ficha do artigo ao lado do PDF: cada campo separado. */
-function PdfMetaPanel({ item }: { item: Item }) {
-  const inst = item.institutions ?? [];
-  const aff = item.affiliations ?? [];
-  const countries = uniqueStrings((item.countries ?? []).map(countryName).filter(Boolean));
-  const authorsFull = item.authors.map((a) => formatAuthorFull(a)).join('; ');
-  const iesText = inst.length
-    ? inst.slice(0, 2).join(' · ') + (inst.length > 2 ? ` +${inst.length - 2}` : '')
-    : '—';
-  const iesTitle = inst.length ? inst.join('\n') : aff.length ? aff.join('\n') : undefined;
-  const refs = item.referenceCount ?? (item.references?.length || null);
-  const fmt = (n: number | null | undefined) => (n != null ? n.toLocaleString('pt-BR') : '—');
 
-  return (
-    <details className="pdf-ficha" open>
-      <summary>
-        <span>Ficha do artigo</span>
-        <em>{item.year ?? '—'}{item.source ? ` · ${item.source}` : ''}</em>
-      </summary>
-      <dl className="pdf-fields">
-        <div>
-          <dt>Ano</dt>
-          <dd>{item.year ?? '—'}</dd>
-        </div>
-        <div>
-          <dt>Citações</dt>
-          <dd>{fmt(item.citedByCount)}</dd>
-        </div>
-        <div className="wide">
-          <dt>Autor</dt>
-          <dd className="clamp" title={authorsFull || undefined}>{authorsFull || '—'}</dd>
-        </div>
-        <div>
-          <dt>Periódico</dt>
-          <dd className="clamp" title={item.source || undefined}>{item.source || '—'}</dd>
-        </div>
-        <div>
-          <dt>Acesso</dt>
-          <dd>{openAccessLabel(item)}</dd>
-        </div>
-        <div className="wide">
-          <dt>IES</dt>
-          <dd className="clamp" title={iesTitle}>{iesText}</dd>
-        </div>
-        <div>
-          <dt>País</dt>
-          <dd>{countries.length ? countries.join(' · ') : '—'}</dd>
-        </div>
-        <div>
-          <dt>Referências</dt>
-          <dd>{fmt(refs)}</dd>
-        </div>
-        {item.doi && (
-          <div className="wide">
-            <dt>DOI</dt>
-            <dd>
-              <a href={`https://doi.org/${item.doi}`} target="_blank" rel="noreferrer" title="Abrir no doi.org">{item.doi}</a>
-            </dd>
-          </div>
-        )}
-      </dl>
-    </details>
-  );
-}
-
-export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, onClose }: PdfViewerProps) {
+export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, rightPane, onClose }: PdfViewerProps) {
   const [doc, setDoc] = useState<any | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(1);
@@ -280,7 +213,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   const [pendingStyle, setPendingStyle] = useState<AnnotationStyle>('highlight');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState('1');
-  const [sideTab, setSideTab] = useState<'ficha' | 'annotations' | 'outline' | 'search'>('ficha');
+  const [sideTab, setSideTab] = useState<'annotations' | 'outline' | 'search'>('annotations');
   const [outline, setOutline] = useState<OutlineEntry[] | null>(null);
   const [outlineError, setOutlineError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -337,7 +270,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
     setPageInput('1');
     setFitMode(true);
     setActiveId(null);
-    setSideTab('ficha');
+    setSideTab('annotations');
     setOutline(null);
     setOutlineError('');
     setSearchResult(null);
@@ -788,89 +721,8 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
       </header>
 
       <div className="pdf-body">
-        <div className="pdf-stage" ref={stageRef}>
-          {loading && (
-            <div className="pdf-status"><span className="spinner dark" /> Carregando PDF…</div>
-          )}
-          {error && !loading && (
-            <div className="pdf-status pdf-error">
-              <Icon name="alert" size={20} />
-              <p>{error}</p>
-              <button className="btn" onClick={onClose}>Fechar</button>
-            </div>
-          )}
-          {doc && !error && (
-            <div className="pdf-page-scroll">
-              <div className={'pdf-page' + (rendering ? ' is-rendering' : '')} ref={pageWrapRef}>
-                <canvas ref={canvasRef} className="pdf-canvas" />
-                <div className="pdf-highlights" aria-hidden="true">
-                  {pageAnnotations.map((ann) =>
-                    ann.rects.map((r, i) => (
-                      <span
-                        key={`${ann.id}-${i}`}
-                        className={`pdf-hl pdf-hl-${ann.color} pdf-hl-${ann.style ?? 'highlight'}` + (activeId === ann.id ? ' active' : '')}
-                        style={{
-                          left: `${r.x * 100}%`,
-                          top: `${r.y * 100}%`,
-                          width: `${r.w * 100}%`,
-                          height: `${r.h * 100}%`,
-                        }}
-                      />
-                    )),
-                  )}
-                </div>
-                <div className="pdf-text-layer textLayer" ref={textLayerRef} onMouseUp={handleTextMouseUp} />
-                {pending && (
-                  <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">
-                    <div className="pdf-popover-row">
-                      {COLORS.map((c) => (
-                        <button
-                          key={c.id}
-                          className="pdf-swatch"
-                          data-color={c.id}
-                          style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
-                          title={names[c.id]}
-                          aria-label={names[c.id]}
-                          onClick={() => saveAnnotation(c.id)}
-                        />
-                      ))}
-                      {onExtractRefs && (
-                        <button
-                          className="pdf-popover-refs"
-                          title="Adicionar como referências"
-                          aria-label="Adicionar como referências"
-                          onClick={() => {
-                            const refs = splitReferences(pending.raw.replace(/\u00ad/g, '').split(/\n/)).filter((r) => r.length <= 700);
-                            onExtractRefs(refs, pageNum);
-                            window.getSelection()?.removeAllRanges();
-                            setPending(null);
-                          }}
-                        >
-                          <Icon name="list" size={14} />
-                        </button>
-                      )}
-                      <button className="pdf-popover-cancel" onClick={() => setPending(null)} title="Cancelar" aria-label="Cancelar"><Icon name="x" size={13} /></button>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {pageError && <p className="pdf-page-error">{pageError}</p>}
-            </div>
-          )}
-        </div>
-
-        <aside className="pdf-side">
+        <aside className="pdf-side pdf-left">
           <div className="pdf-tabs" role="tablist" aria-label="Painéis do leitor">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={sideTab === 'ficha'}
-              className={'pdf-tab' + (sideTab === 'ficha' ? ' active' : '')}
-              onClick={() => setSideTab('ficha')}
-              title="Ficha do artigo"
-            >
-              Ficha
-            </button>
             <button
               type="button"
               role="tab"
@@ -879,7 +731,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
               onClick={() => setSideTab('annotations')}
               title="Marcações no PDF"
             >
-              Marcações <em>{annotations.length}</em>
+              <Icon name="quote" size={16} />{annotations.length > 0 && <em>{annotations.length}</em>}
             </button>
             <button
               type="button"
@@ -889,7 +741,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
               onClick={() => setSideTab('outline')}
               title="Sumário do PDF"
             >
-              Sumário
+              <Icon name="list" size={16} />
             </button>
             <button
               type="button"
@@ -899,15 +751,9 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
               onClick={() => setSideTab('search')}
               title="Buscar no texto do PDF"
             >
-              Buscar
+              <Icon name="search" size={16} />
             </button>
           </div>
-
-          {sideTab === 'ficha' && (
-            <div className="pdf-pane pdf-pane-ficha">
-              <PdfMetaPanel item={item} />
-            </div>
-          )}
 
           {sideTab === 'annotations' && (
             <div className="pdf-pane pdf-pane-ann">
@@ -1075,6 +921,78 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
           )}
 
         </aside>
+        <div className="pdf-stage" ref={stageRef}>
+          {loading && (
+            <div className="pdf-status"><span className="spinner dark" /> Carregando PDF…</div>
+          )}
+          {error && !loading && (
+            <div className="pdf-status pdf-error">
+              <Icon name="alert" size={20} />
+              <p>{error}</p>
+              <button className="btn" onClick={onClose}>Fechar</button>
+            </div>
+          )}
+          {doc && !error && (
+            <div className="pdf-page-scroll">
+              <div className={'pdf-page' + (rendering ? ' is-rendering' : '')} ref={pageWrapRef}>
+                <canvas ref={canvasRef} className="pdf-canvas" />
+                <div className="pdf-highlights" aria-hidden="true">
+                  {pageAnnotations.map((ann) =>
+                    ann.rects.map((r, i) => (
+                      <span
+                        key={`${ann.id}-${i}`}
+                        className={`pdf-hl pdf-hl-${ann.color} pdf-hl-${ann.style ?? 'highlight'}` + (activeId === ann.id ? ' active' : '')}
+                        style={{
+                          left: `${r.x * 100}%`,
+                          top: `${r.y * 100}%`,
+                          width: `${r.w * 100}%`,
+                          height: `${r.h * 100}%`,
+                        }}
+                      />
+                    )),
+                  )}
+                </div>
+                <div className="pdf-text-layer textLayer" ref={textLayerRef} onMouseUp={handleTextMouseUp} />
+                {pending && (
+                  <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">
+                    <div className="pdf-popover-row">
+                      {COLORS.map((c) => (
+                        <button
+                          key={c.id}
+                          className="pdf-swatch"
+                          data-color={c.id}
+                          style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
+                          title={names[c.id]}
+                          aria-label={names[c.id]}
+                          onClick={() => saveAnnotation(c.id)}
+                        />
+                      ))}
+                      {onExtractRefs && (
+                        <button
+                          className="pdf-popover-refs"
+                          title="Adicionar como referências"
+                          aria-label="Adicionar como referências"
+                          onClick={() => {
+                            const refs = splitReferences(pending.raw.replace(/\u00ad/g, '').split(/\n/)).filter((r) => r.length <= 700);
+                            onExtractRefs(refs, pageNum);
+                            window.getSelection()?.removeAllRanges();
+                            setPending(null);
+                          }}
+                        >
+                          <Icon name="list" size={14} />
+                        </button>
+                      )}
+                      <button className="pdf-popover-cancel" onClick={() => setPending(null)} title="Cancelar" aria-label="Cancelar"><Icon name="x" size={13} /></button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {pageError && <p className="pdf-page-error">{pageError}</p>}
+            </div>
+          )}
+        </div>
+
+        {rightPane && <aside className="pdf-right">{rightPane}</aside>}
       </div>
     </div>
   );

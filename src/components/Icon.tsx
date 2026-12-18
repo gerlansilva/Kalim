@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 type IconName =
+  | 'doclist'
   | 'user'
   | 'edit'
   | 'users'
@@ -52,6 +53,7 @@ const PATHS: Record<IconName, string> = {
   chevron: 'm8 10 4 4 4-4',
   book: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Zm2 14a2 2 0 0 1 2-2h11',
   cloud: 'M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 .5 9H7Z',
+  doclist: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
   user: 'M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
   git: 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   alert: 'M12 4 2.5 20h19L12 4Zm0 6v5m0 3h.01',

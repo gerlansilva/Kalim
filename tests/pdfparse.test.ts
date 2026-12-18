@@ -46,3 +46,28 @@ describe('referências com ruído', () => {
     expect(r.references[1]).toMatch(/^LOPES, C\. E\. Educação estatística/);
   });
 });
+
+describe('artigo de evento', () => {
+  const L = (text: string, page = 1) => ({ text, size: 10, page, y: 0 });
+  it('acha o título "REFERÊNCIAS BIBLIOGRÁFICAS" e separa referências em ABNT com sobrenome em maiúsculas', () => {
+    const lines = [
+      L('Um trabalho de evento', 1),
+      L('REFERÊNCIAS BIBLIOGRÁFICAS', 2),
+      L('LOPES, Celi Espasandin. O ensino da estatística na educação básica. Cadernos Cedes, v. 28, p. 57-73, 2008.', 2),
+      L('DE SOUZA, Maria Aparecida; SILVA, João. Redes sociais na pesquisa em educação matemática. Revista X, 2014.', 2),
+      L('BATANERO, Carmen. Didáctica de la estadística. Granada: Universidad de Granada, 2001.', 2),
+    ];
+    const r = parseArticle(lines);
+    expect(r.references).toHaveLength(3);
+    expect(r.references[1]).toMatch(/^DE SOUZA/);
+  });
+  it('separa palavras-chave coladas ao resumo', () => {
+    const lines = [
+      L('Título do trabalho de evento', 1),
+      L('Resumo: Este trabalho analisa redes de coautoria. Palavras-chave: Redes; Coautoria; Evento.', 1),
+    ];
+    const r = parseArticle(lines);
+    expect(r.abstract).not.toMatch(/Palavras/i);
+    expect(r.keywords).toEqual(['Redes', 'Coautoria', 'Evento']);
+  });
+});

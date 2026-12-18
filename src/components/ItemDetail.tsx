@@ -212,10 +212,14 @@ interface ItemDetailProps {
   onOpenAttachment: (item: Item, attachment: Attachment, page?: number, find?: string) => void;
   onOpenAddPdf: () => void;
   onFindPdf?: (item: Item) => void;
+  /** Lê a lista de referências do PDF anexado. */
+  onExtractRefs?: (item: Item) => Promise<void>;
   onToggleFilter?: (field: string, value: string) => void;
   onResolveMatch?: (item: Item, accept: boolean) => void;
   isFilterActive?: (field: string, value: string) => boolean;
   onBack?: () => void;
+  /** Dentro do leitor de PDF: sem navegação entre itens nem botão de fechar. */
+  embedded?: boolean;
   folders?: string[];
   onToast?: (kind: 'success' | 'error' | 'info', text: string) => void;
   hasPrev?: boolean;
@@ -236,10 +240,12 @@ export function ItemDetail({
   onOpenAttachment,
   onOpenAddPdf,
   onFindPdf,
+  onExtractRefs,
   onToggleFilter,
   isFilterActive,
   onResolveMatch,
   onBack,
+  embedded = false,
   folders = [],
   onToast,
   hasPrev = false,
@@ -430,7 +436,7 @@ export function ItemDetail({
   const shouty = isShoutyTitle(draft.title);
 
   return (
-    <aside className="detail" aria-label="Detalhe do item">
+    <aside className={'detail' + (embedded ? ' embedded' : '')} aria-label="Detalhe do item">
       <button type="button" className="d-back" onClick={onBack}>
         <Icon name="chevron" size={14} style={{ transform: 'rotate(90deg)' }} /> Biblioteca
       </button>
@@ -722,11 +728,23 @@ export function ItemDetail({
           </div>
         )}
 
-        {(enriched || references.length > 0) && (
+        {(enriched || references.length > 0 || draft.attachments.length > 0) && (
           <details className="d-fold" open={!enriched}>
             <summary><Icon name="list" size={14} /> Referências <em className="count">{references.length}</em></summary>
           <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
             <div className="sec-meta icon-only">
+              {onExtractRefs && draft.attachments.length > 0 && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => void onExtractRefs(item)}
+                  disabled={busy || saving}
+                  title="Ler as referências do PDF"
+                  aria-label="Ler as referências do PDF"
+                >
+                  <Icon name="doclist" size={15} />
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-btn"

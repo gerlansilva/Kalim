@@ -1,9 +1,10 @@
+import { splitReferences } from '../lib/pdfparse';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pdfjs } from '../lib/pdfjs';
-import { canonicalTag } from '../lib/matrix';
+import { COLOR_ORDER, categoryNames, type CategoryNames } from '../lib/categories';
 import { flattenOutline, searchPages, type OutlineEntry, type PdfSearchResult } from '../lib/pdfnav';
-import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, tagColorIndex, uid, uniqueStrings } from '../lib/util';
-import type { Annotation, AnnotationColor, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
+import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, uid, uniqueStrings } from '../lib/util';
+import type { Annotation, AnnotationColor, Library, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
 import { Icon } from './Icon';
 
 /** Paleta de marcação (tema pastel do Paperpile + roxo equivalente do Prancha). */
@@ -28,17 +29,22 @@ interface PdfViewerProps {
   item: Item;
   attachment: Attachment;
   annotations: Annotation[];
-  /** Tags já usadas em marcações da biblioteca (para reaproveitar a mesma coluna). */
-  knownTags: string[];
+  /** Nome da categoria de cada cor de marca-texto. */
+  categories: Library['categories'];
   /** Página inicial ao abrir (ex.: clique num trecho da matriz). */
   initialPage?: number;
   loadBlob: (attachment: Attachment) => Promise<Blob>;
   onChange: (next: Annotation[]) => void;
+  /** Recebe as referências lidas da seleção; devolve quantas eram novas. */
+  onExtractRefs?: (refs: string[], page: number) => number;
+  /** Texto de uma referência a destacar na página inicial. */
+  initialFind?: string;
   onClose: () => void;
 }
 
 interface PendingSelection {
   text: string;
+  raw: string;
   rects: AnnotationRect[];
   left: number;
   top: number;
@@ -49,6 +55,38 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /** Limpa o texto selecionado: remove hífens de quebra de linha e espaços duplicados. */
+/** Marca na camada de texto os trechos que correspondem a uma referência (busca pelo começo, senão pelo fim). */
+function markRef(layer: HTMLElement, ref: string) {
+  const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const spans = Array.from(layer.querySelectorAll('span')).filter((e) => e.children.length === 0 && (e.textContent || '').trim());
+  let all = '';
+  const starts: number[] = [];
+  for (const sp of spans) {
+    starts.push(all.length);
+    all += norm(sp.textContent || '');
+  }
+  const r = norm(ref);
+  if (r.length < 12) return;
+  const probe = Math.min(36, r.length);
+  let from = all.indexOf(r.slice(0, probe));
+  let to = from >= 0 ? from + r.length : -1;
+  if (from < 0) {
+    const tail = all.indexOf(r.slice(-probe));
+    if (tail >= 0) { to = tail + probe; from = Math.max(0, to - r.length); }
+  }
+  if (from < 0) return;
+  let first: Element | null = null;
+  spans.forEach((sp, i) => {
+    const a = starts[i];
+    const b = a + norm(sp.textContent || '').length;
+    if (b > from && a < to) {
+      sp.classList.add('ref-hit');
+      if (!first) first = sp;
+    }
+  });
+  (first as Element | null)?.scrollIntoView({ block: 'center' });
+}
+
 function cleanSelection(value: string): string {
   return String(value || '')
     .replace(/\u00ad/g, '')
@@ -86,41 +124,23 @@ function mergeRects(rects: AnnotationRect[]): AnnotationRect[] {
 function AnnotationCard({
   ann,
   active,
-  knownTags,
+  names,
   onJump,
   onUpdate,
   onDelete,
 }: {
   ann: Annotation;
   active: boolean;
-  knownTags: string[];
+  names: CategoryNames;
   onJump: () => void;
   onUpdate: (patch: Partial<Annotation>) => void;
   onDelete: () => void;
 }) {
   const [note, setNote] = useState(ann.note ?? '');
-  const [tag, setTag] = useState(ann.tag ?? '');
-  const savedTagRef = useRef(ann.tag ?? '');
   useEffect(() => {
     setNote(ann.note ?? '');
   }, [ann.id, ann.note]);
-  useEffect(() => {
-    setTag(ann.tag ?? '');
-    savedTagRef.current = ann.tag ?? '';
-  }, [ann.id, ann.tag]);
   const dirty = note !== (ann.note ?? '');
-  const trimmedTag = tag.replace(/\s+/g, ' ').trim();
-
-  function commitTag(raw: string) {
-    const next = canonicalTag(raw, knownTags) ?? '';
-    if (next === savedTagRef.current) {
-      if (raw !== next) setTag(next);
-      return;
-    }
-    savedTagRef.current = next;
-    setTag(next);
-    onUpdate({ tag: next || undefined });
-  }
 
   return (
     <div className={'ann-card' + (active ? ' active' : '')} id={`ann-card-${ann.id}`}>
@@ -128,33 +148,25 @@ function AnnotationCard({
         <button className="ann-page" onClick={onJump} title="Ir para a página">
           p. {ann.page}
         </button>
-        <span className={`ann-dot hl-${ann.color}`} />
         <span className="ann-date">{new Date(ann.created).toLocaleDateString('pt-BR')}</span>
         <button className="icon-btn danger" onClick={onDelete} title="Excluir marcação" aria-label="Excluir marcação">
           <Icon name="trash" size={13} />
         </button>
       </div>
       <blockquote className="ann-text" title={ann.text}>{ann.text}</blockquote>
-      <div className="ann-tag-row">
-        <i className={'tag-dot' + (trimmedTag ? ' tag-c' + tagColorIndex(trimmedTag) : '')} aria-hidden="true" />
-        <input
-          className="ann-tag"
-          id={`ann-tag-${ann.id}`}
-          list="ann-tag-options"
-          value={tag}
-          maxLength={40}
-          placeholder="Tag da coluna (ex.: método, lacuna…)"
-          aria-label="Tag da coluna na matriz de síntese"
-          onChange={(e) => setTag(e.target.value)}
-          onBlur={(e) => commitTag(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commitTag(e.currentTarget.value);
-              e.currentTarget.blur();
-            }
-          }}
-        />
+      <div className="ann-cats" role="group" aria-label="Categoria do trecho">
+        {COLOR_ORDER.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={'ann-cat hl-' + c + (ann.color === c ? ' on' : '')}
+            title={names[c]}
+            aria-label={names[c]}
+            aria-pressed={ann.color === c}
+            onClick={() => ann.color !== c && onUpdate({ color: c })}
+          />
+        ))}
+        <span className="ann-cat-name">{names[ann.color]}</span>
       </div>
       <textarea
         className="ann-note"
@@ -251,7 +263,7 @@ function PdfMetaPanel({ item }: { item: Item }) {
   );
 }
 
-export function PdfViewer({ item, attachment, annotations, knownTags, initialPage, loadBlob, onChange, onClose }: PdfViewerProps) {
+export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, onClose }: PdfViewerProps) {
   const [doc, setDoc] = useState<any | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(1);
@@ -481,6 +493,7 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
           }
           return;
         }
+        if (initialFind && pageNum === (initialPage ?? 1)) markRef(layer, initialFind);
         setRendering(false);
       } catch (e: any) {
         if (cancelled) return;
@@ -503,7 +516,13 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
         /* ignora */
       }
     };
-  }, [doc, pageNum, scale]);
+  }, [doc, pageNum, scale, initialFind]);
+
+  /* Abrir outra referência/trecho com o leitor já aberto: vai para a página pedida. */
+  useEffect(() => {
+    if (doc && initialPage && initialPage >= 1 && initialPage <= doc.numPages) setPageNum(Math.round(initialPage));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPage, initialFind]);
 
   /* Volta ao topo ao trocar de página. */
   useEffect(() => {
@@ -656,7 +675,7 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
     const heightPx = box.height;
     const left = clamp((last.x + last.w) * widthPx, 142, Math.max(142, widthPx - 142));
     const top = clamp((last.y + last.h) * heightPx + 10, 8, Math.max(8, heightPx - 96));
-    setPending({ text: text.slice(0, 2000), rects, left, top });
+    setPending({ text: text.slice(0, 2000), raw: sel.toString(), rects, left, top });
   }, []);
 
   const saveAnnotation = useCallback(
@@ -706,13 +725,7 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
     () => [...annotations].sort((a, b) => a.page - b.page || a.created.localeCompare(b.created)),
     [annotations],
   );
-  const tagOptions = useMemo(
-    () =>
-      uniqueStrings([...knownTags, ...annotations.map((a) => a.tag || '')].map((t) => t.trim()).filter(Boolean)).sort((a, b) =>
-        a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
-      ),
-    [knownTags, annotations],
-  );
+  const names = useMemo(() => categoryNames(categories), [categories]);
 
   const jumpTo = useCallback(
     (ann: Annotation) => {
@@ -810,32 +823,33 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
                 {pending && (
                   <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">
                     <div className="pdf-popover-row">
-                      {STYLES.map((st) => (
-                        <button
-                          key={st.id}
-                          className={'pdf-style-btn' + (pendingStyle === st.id ? ' active' : '')}
-                          title={st.title}
-                          aria-pressed={pendingStyle === st.id}
-                          onClick={() => setPendingStyle(st.id)}
-                        >
-                          {st.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="pdf-popover-row">
-                      <span className="pdf-popover-label">Cor:</span>
                       {COLORS.map((c) => (
                         <button
                           key={c.id}
                           className="pdf-swatch"
                           data-color={c.id}
                           style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
-                          title={`${pendingStyle === 'highlight' ? 'Destacar' : pendingStyle === 'underline' ? 'Sublinhar' : 'Tachar'} em ${c.label.toLowerCase()}`}
-                          aria-label={`Aplicar marcação ${c.label.toLowerCase()}`}
+                          title={names[c.id]}
+                          aria-label={names[c.id]}
                           onClick={() => saveAnnotation(c.id)}
                         />
                       ))}
-                      <button className="pdf-popover-cancel" onClick={() => setPending(null)}>Cancelar</button>
+                      {onExtractRefs && (
+                        <button
+                          className="pdf-popover-refs"
+                          title="Adicionar como referências"
+                          aria-label="Adicionar como referências"
+                          onClick={() => {
+                            const refs = splitReferences(pending.raw.replace(/\u00ad/g, '').split(/\n/)).filter((r) => r.length <= 700);
+                            onExtractRefs(refs, pageNum);
+                            window.getSelection()?.removeAllRanges();
+                            setPending(null);
+                          }}
+                        >
+                          <Icon name="list" size={14} />
+                        </button>
+                      )}
+                      <button className="pdf-popover-cancel" onClick={() => setPending(null)} title="Cancelar" aria-label="Cancelar"><Icon name="x" size={13} /></button>
                     </div>
                   </div>
                 )}
@@ -892,9 +906,6 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
           {sideTab === 'ficha' && (
             <div className="pdf-pane pdf-pane-ficha">
               <PdfMetaPanel item={item} />
-              <p className="pdf-side-hint">
-                Fichamento, notas, tags, pastas e exportação ficam no painel do item na biblioteca (clique fora do leitor ou feche-o).
-              </p>
             </div>
           )}
 
@@ -904,14 +915,10 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
                 <strong>Marcações</strong>
                 <span className="count-pill">{annotations.length}</span>
               </div>
-              <p className="pdf-side-hint">
-                Selecione um trecho para marcar. Dê uma tag ao card para alimentar a coluna da matriz de síntese; clique numa
-                marcação para ir até a página.
-              </p>
               {sortedAnnotations.length === 0 ? (
                 <div className="pdf-pane-empty">
                   <Icon name="quote" size={20} />
-                  <p>Nenhuma marcação neste PDF ainda. Selecione um trecho na página para destacar, sublinhar ou tachar.</p>
+                  
                 </div>
               ) : (
                 <div className="ann-list">
@@ -920,7 +927,7 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
                       key={ann.id}
                       ann={ann}
                       active={activeId === ann.id}
-                      knownTags={tagOptions}
+                      names={names}
                       onJump={() => jumpTo(ann)}
                       onUpdate={(patch) => updateAnnotation(ann.id, patch)}
                       onDelete={() => deleteAnnotation(ann.id)}
@@ -1067,11 +1074,6 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
             </div>
           )}
 
-          <datalist id="ann-tag-options">
-            {tagOptions.map((t) => (
-              <option key={t} value={t} />
-            ))}
-          </datalist>
         </aside>
       </div>
     </div>

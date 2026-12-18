@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Kallim: o K é a lombada do catálogo (haste) com um braço grifado -->
+  <rect width="1024" height="1024" rx="230" fill="#17599f"/>
+  <rect x="292" y="212" width="96" height="600" rx="10" fill="#fff"/>
+  <polygon points="388,540 640,212 760,212 508,540" fill="#ffd54a"/>
+  <polygon points="440,470 760,812 636,812 388,540" fill="#fff"/>
+</svg>

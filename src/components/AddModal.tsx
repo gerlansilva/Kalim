@@ -177,7 +177,6 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="modal-head">
           <div>
             <h2>Adicionar à biblioteca</h2>
-            <p className="modal-sub">Cole DOI, URL, PMID, BibTeX, RIS ou CSL JSON — ou busque por título e envie PDFs.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
@@ -242,9 +241,6 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                 {pastedBib && pastedBib.items.length ? ` · ${pastedBib.items.length} referência(s)` : ''}.
               </div>
             )}
-            {analysis.kind === 'unknown' && (
-              <p className="hint">Ainda não reconheci o texto como DOI, PMID ou referência. Continue digitando ou use outra aba.</p>
-            )}
             {pastedBib && pastedBib.error && <div className="alert">{pastedBib.error}</div>}
             {pastedBib && pastedBib.items.length > 0 && (
               <ul className="mini-list">
@@ -257,7 +253,6 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
               </ul>
             )}
             {pasteError && <div className="alert">{pasteError}</div>}
-            <p className="hint">Aceita vários DOIs (um por linha), URLs doi.org, PMIDs, BibTeX, RIS e CSL JSON. Metadados via Crossref, Europe PMC e OpenAlex.</p>
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
               <button
@@ -360,7 +355,6 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                 e.target.value = '';
               }}
             />
-            {mode === 'demo' && <p className="hint">No modo local, o PDF fica neste navegador.</p>}
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
             </div>
@@ -369,7 +363,6 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
 
         {tab === 'import' && (
           <div className="modal-body">
-            <p className="hint">Exporte do Zotero em BibTeX, RIS ou CSL JSON. Duplicados são ignorados.</p>
             <div className="dropzone sm" onClick={() => importInput.current?.click()} role="button" tabIndex={0}>
               <Icon name="folder" size={22} />
               <b>Escolher arquivo .bib, .ris ou .json</b>

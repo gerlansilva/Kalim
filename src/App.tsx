@@ -1,5 +1,6 @@
+import { mergeParsed, registryMatches } from './lib/pdfparse';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Annotation, Attachment, Item, Library, Settings } from './types';
+import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
 import { EmptyArt } from './components/EmptyArt';
@@ -10,7 +11,7 @@ import { ItemDetail } from './components/ItemDetail';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 import { MatrixView } from './components/MatrixView';
 import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
-import { buildMatrix, collectAnnotationTags } from './lib/matrix';
+import { buildMatrix } from './lib/matrix';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
   EXPORT_LABELS,
@@ -37,6 +38,7 @@ import {
   formatAuthorsShort,
   formatDoiUrl,
   normalizeDoi,
+  normalizeTitle,
   nowIso,
   tagColorIndex,
   uid,
@@ -76,7 +78,7 @@ function loadSettings(): Settings {
   return defaults;
 }
 
-type SortKey = 'added' | 'year' | 'citations' | 'title';
+type SortKey = 'added' | 'year' | 'citations' | 'title' | 'author' | 'source';
 type CommitResult = 'ok' | 'skipped' | 'conflict' | 'error';
 type ExportScope = 'filtered' | 'all' | 'selected';
 
@@ -87,7 +89,7 @@ interface Toast {
 }
 
 const STATUS_FACETS: FacetKey[] = ['toRead', 'reading', 'read'];
-const OTHER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'pending', 'notes', 'annotations'];
+const OTHER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'annotations'];
 const IMPORTANT_TAG = 'importante';
 
 export default function App() {
@@ -106,6 +108,11 @@ export default function App() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [sort, setSort] = useState<SortKey>('added');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const clickSort = (k: SortKey) => {
+    if (sort === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSort(k); setSortDir('asc'); }
+  };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkPanel, setBulkPanel] = useState<'tag' | 'folder' | null>(null);
   const [bulkTag, setBulkTag] = useState('');
@@ -133,7 +140,35 @@ export default function App() {
     attachment?: Attachment;
     items?: Item[];
   } | null>(null);
-  const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string; page?: number } | null>(null);
+  type OpenDoc = { itemId: string; attachmentId: string; page?: number; find?: string };
+  const [docs, setDocs] = useState<OpenDoc[]>([]);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', close); window.removeEventListener('scroll', close, true); };
+  }, [ctxMenu]);
+  const [attachTo, setAttachTo] = useState<string | null>(null);
+  const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
+  const [newFolder, setNewFolder] = useState<{ parent: string } | null>(null);
+  const [activeDoc, setActiveDoc] = useState<string | null>(null);
+  const docKey = (d: { itemId: string; attachmentId: string }) => d.itemId + '|' + d.attachmentId;
+  const viewer = docs.find((d) => docKey(d) === activeDoc) ?? null;
+  const closeDocsWhere = useCallback((pred: (d: OpenDoc) => boolean) => {
+    setDocs((prev) => {
+      const next = prev.filter((d) => !pred(d));
+      setActiveDoc((cur) => (cur && next.some((d) => docKey(d) === cur) ? cur : next.length ? docKey(next[next.length - 1]) : null));
+      return next;
+    });
+  }, []);
+  const openDoc = useCallback((itemId: string, attachmentId: string, page?: number, find?: string) => {
+    const key = itemId + '|' + attachmentId;
+    setDocs((prev) => (prev.some((d) => docKey(d) === key) ? prev.map((d) => (docKey(d) === key ? { ...d, page, find } : d)) : [...prev, { itemId, attachmentId, page, find }]));
+    setActiveDoc(key);
+  }, []);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [conflict, setConflict] = useState<{ next: Library } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -602,20 +637,22 @@ export default function App() {
         let attached = 0;
         let failed = 0;
         let lastError = '';
+        let toOpen: { itemId: string; attId: string } | null = null;
+        const targetItem = attachTo ? libraryRef.current.items.find((it) => it.id === attachTo) ?? null : null;
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const adapter = storageRef.current;
           if (!adapter) break;
           try {
             setBusy(`Lendo PDF ${i + 1}/${files.length}: ${file.name}…`);
-            let info: { doi?: string; title?: string } = {};
+            let info: { doi?: string; title?: string; parsed?: import('./lib/pdfparse').ParsedArticle } = {};
             try {
               info = await extractPdfInfo(file);
             } catch {
               info = {};
             }
             const doi = info.doi ? normalizeDoi(info.doi) || info.doi : '';
-            const existing = doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null;
+            const existing = targetItem ?? (doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null);
 
             if (existing) {
               setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
@@ -624,11 +661,12 @@ export default function App() {
               const result = await commit((lib) => ({
                 ...lib,
                 items: lib.items.map((it) =>
-                  it.id === existing.id ? { ...it, attachments: [...it.attachments, att], modified: nowIso() } : it,
+                  it.id === existing.id ? mergeParsed({ ...it, attachments: [...it.attachments, att], modified: nowIso() }, info.parsed) : it,
                 ),
               }));
               if (result === 'ok') {
                 attached++;
+                toOpen = { itemId: existing.id, attId: att.id };
                 setSelectedId(existing.id);
               } else if (result === 'conflict') break;
               continue;
@@ -659,12 +697,19 @@ export default function App() {
             } catch {
               final = base;
             }
+            const pdfTitle = info.parsed?.title || '';
+            if (pdfTitle && final !== base && !registryMatches(pdfTitle, info.parsed?.year, final)) {
+              const cand = final;
+              final = { ...base, title: pdfTitle, pendingMatch: cand };
+            }
+            final = mergeParsed(final, info.parsed);
             setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
             const att = await adapter.uploadPdf(file, canonicalPdfName(final, file.name));
             final = { ...final, attachments: [att] };
             const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
             if (result === 'ok') {
               added++;
+              toOpen = { itemId: final.id, attId: att.id };
               setSelectedId(final.id);
             } else if (result === 'conflict') break;
             else failed++;
@@ -673,6 +718,7 @@ export default function App() {
             lastError = e instanceof Error ? e.message : '';
           }
         }
+        if (toOpen && files.length === 1) openDoc(toOpen.itemId, toOpen.attId);
         if (added || attached) {
           const parts: string[] = [];
           if (added) parts.push(`${added} PDF(s) adicionado(s)`);
@@ -684,7 +730,7 @@ export default function App() {
         }
       });
     },
-    [commit, enrichSettings, runBusy, toast],
+    [commit, enrichSettings, runBusy, toast, attachTo, openDoc],
   );
 
   const importItems = useCallback(
@@ -758,13 +804,13 @@ export default function App() {
 
   /* --------------------------------- leitor de PDF --------------------------------- */
 
-  const openAttachment = useCallback((item: Item, attachment: Attachment, page?: number) => {
-    setViewer({ itemId: item.id, attachmentId: attachment.id, page });
-  }, []);
+  const openAttachment = useCallback((item: Item, attachment: Attachment, page?: number, find?: string) => {
+    openDoc(item.id, attachment.id, page, find);
+  }, [openDoc]);
 
   const openExcerpt = useCallback((itemId: string, attachmentId: string, page: number) => {
-    setViewer({ itemId, attachmentId, page });
-  }, []);
+    openDoc(itemId, attachmentId, page);
+  }, [openDoc]);
 
   const openMatrix = useCallback(() => {
     setSelectedId(null);
@@ -778,6 +824,49 @@ export default function App() {
     if (!adapter) throw new Error('Armazenamento indisponível.');
     return adapter.getAttachmentBlob(attachment);
   }, []);
+
+  const createFolder = useCallback(async (parent: string, name: string) => {
+    const clean = name.trim().replace(/\//g, '-');
+    if (!clean) return;
+    const path = parent ? parent + '/' + clean : clean;
+    await commit((lib) => ({ ...lib, folders: Array.from(new Set([...(lib.folders ?? []), path])) }));
+    setOpenFolders((prev) => new Set(prev).add(parent));
+  }, [commit]);
+  const moveToFolder = useCallback(async (itemId: string, path: string) => {
+    await commit((lib) => ({ ...lib, items: lib.items.map((it) => (it.id === itemId ? { ...it, collections: Array.from(new Set([...(it.collections ?? []), path])) } : it)) }));
+  }, [commit]);
+  const renameCategory = useCallback(
+    async (color: AnnotationColor, name: string) => {
+      await commit((lib) => ({ ...lib, categories: { ...(lib.categories ?? {}), [color]: name.trim().slice(0, 40) } }));
+    },
+    [commit],
+  );
+
+  const addRefsToItem = useCallback(
+    (itemId: string, refs: string[], page = 0): number => {
+      const it = libraryRef.current.items.find((x) => x.id === itemId);
+      const have = new Set((it?.references ?? []).map((r) => normalizeTitle(r)));
+      const fresh = refs.filter((r) => !have.has(normalizeTitle(r)));
+      if (fresh.length) {
+        void commit((lib) => ({
+          ...lib,
+          items: lib.items.map((x) =>
+            x.id === itemId
+              ? {
+                  ...x,
+                  references: [...(x.references ?? []), ...fresh],
+                  refPages: [...(x.refPages ?? (x.references ?? []).map(() => 0)), ...fresh.map(() => page)],
+                  modified: nowIso(),
+                }
+              : x,
+          ),
+        }));
+      }
+      toast('info', fresh.length ? `${fresh.length} ${fresh.length === 1 ? 'referência adicionada' : 'referências adicionadas'}` : 'Nenhuma referência nova');
+      return fresh.length;
+    },
+    [commit, toast],
+  );
 
   const saveAnnotations = useCallback(
     async (itemId: string, attachmentId: string, nextForAttachment: Annotation[]) => {
@@ -853,7 +942,7 @@ export default function App() {
             setSelectedIds(new Set());
             setBulkPanel(null);
             if (selectedId && bulkIds.has(selectedId)) setSelectedId(null);
-            if (viewer && bulkIds.has(viewer.itemId)) setViewer(null);
+            closeDocsWhere((d) => bulkIds.has(d.itemId));
           } else if (kind === 'item') {
             setSelectedIds((prev) => {
               if (!prev.has(item.id)) return prev;
@@ -862,9 +951,9 @@ export default function App() {
               return next;
             });
             if (selectedId === item.id) setSelectedId(null);
-            if (viewer?.itemId === item.id) setViewer(null);
+            closeDocsWhere((d) => d.itemId === item.id);
           }
-          if (kind === 'attachment' && attachment && viewer?.attachmentId === attachment.id) setViewer(null);
+          if (kind === 'attachment' && attachment) closeDocsWhere((d) => d.attachmentId === attachment.id);
           const where =
             mode === 'github' && toDelete.length
               ? ' e anexo(s) removido(s) do repositório (o histórico do Git guarda as versões anteriores)'
@@ -886,35 +975,78 @@ export default function App() {
         setBusy(null);
       }
     },
-    [commit, deleteTarget, mode, selectedId, toast, viewer],
+    [commit, deleteTarget, mode, selectedId, toast, closeDocsWhere],
   );
 
   /* --------------------------------- exportar --------------------------------- */
 
   const filteredItems = useMemo(() => {
     const list = library.items.filter((it) => {
-      if (folder && !(it.collections ?? []).includes(folder)) return false;
+      if (folder && !(it.collections ?? []).some((c) => c === folder || c.startsWith(folder + '/'))) return false;
       if (tagFilter && !(it.tags ?? []).includes(tagFilter)) return false;
       if (!matchesFacets(it, facets)) return false;
       if (!matchesQuery(it, query)) return false;
       return true;
     });
-    const sorted = [...list];
-    switch (sort) {
-      case 'year':
-        sorted.sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title));
-        break;
-      case 'citations':
-        sorted.sort((a, b) => (b.citedByCount ?? -1) - (a.citedByCount ?? -1) || a.title.localeCompare(b.title));
-        break;
-      case 'title':
-        sorted.sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
-        break;
-      default:
-        sorted.sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-    }
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const au = (i: Item) => (i.authors[0]?.family || i.authors[0]?.name || '');
+    const key = (i: Item): string | number | null => {
+      switch (sort) {
+        case 'year': return i.year ?? null;
+        case 'citations': return i.citedByCount ?? null;
+        case 'title': return i.title || null;
+        case 'author': return au(i) || null;
+        case 'source': return i.source || null;
+        default: return i.created || null;
+      }
+    };
+    const sorted = [...list].sort((a, b) => {
+      const x = key(a), y = key(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR');
+      return c * dir || a.title.localeCompare(b.title, 'pt-BR');
+    });
     return sorted;
-  }, [library, query, facets, sort, folder, tagFilter]);
+  }, [library, query, facets, sort, sortDir, folder, tagFilter]);
+
+  const folderCount = (path: string) => library.items.filter((it) => (it.collections ?? []).some((c) => c === path || c.startsWith(path + '/'))).length;
+  const renderFolderNodes = (parent: string): React.ReactNode => {
+    const prefix = parent ? parent + '/' : '';
+    const kids = new Set<string>();
+    for (const f of folders) if (f.startsWith(prefix)) kids.add(prefix + f.slice(prefix.length).split('/')[0]);
+    return Array.from(kids).sort((a, b) => a.localeCompare(b, 'pt-BR')).map((path) => {
+      const name = path.slice(prefix.length);
+      const hasKids = folders.some((f) => f.startsWith(path + '/'));
+      const open = openFolders.has(path);
+      return (
+        <div key={path}>
+          <div
+            className={'ftree-row' + (folder === path ? ' on' : '')}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { const id = e.dataTransfer.getData('text/kalim-item'); if (id) void moveToFolder(id, path); }}
+          >
+            <button type="button" className="ftree-chev" aria-label={open ? 'Recolher' : 'Expandir'} onClick={() => setOpenFolders((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; })} style={{ visibility: hasKids ? 'visible' : 'hidden' }}>
+              <Icon name="chevron" size={11} style={{ transform: open ? 'rotate(90deg)' : undefined }} />
+            </button>
+            <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
+              <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
+            </button>
+            <button type="button" className="ftree-add" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => { setOpenFolders((prev) => new Set(prev).add(path)); setNewFolder({ parent: path }); }}><Icon name="plus" size={12} /></button>
+          </div>
+          {open && (
+            <div className="ftree-kids">
+              {renderFolderNodes(path)}
+              {newFolder && newFolder.parent === path && (
+                <input autoFocus className="ftree-input" placeholder="Nome" onBlur={() => setNewFolder(null)} onKeyDown={(e) => { if (e.key === 'Escape') setNewFolder(null); if (e.key === 'Enter') { void createFolder(path, (e.target as HTMLInputElement).value); setNewFolder(null); } }} />
+              )}
+            </div>
+          )}
+        </div>
+      );
+    });
+  };
 
   const counts = useMemo(() => {
     const fc = facetCounts(library.items);
@@ -935,6 +1067,7 @@ export default function App() {
   const folders = useMemo(() => {
     const set = new Set<string>();
     for (const it of library.items) for (const c of it.collections ?? []) if (c.trim()) set.add(c.trim());
+    for (const f of library.folders ?? []) if (f.trim()) set.add(f.trim());
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [library]);
 
@@ -944,8 +1077,7 @@ export default function App() {
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
   }, [library]);
 
-  const annotationTags = useMemo(() => collectAnnotationTags(library.items), [library]);
-  const matrixStats = useMemo(() => buildMatrix(library.items), [library]);
+  const matrixStats = useMemo(() => buildMatrix(library.items, library.categories), [library]);
 
   /* ----------------------------- filtros e seleção ----------------------------- */
 
@@ -1042,6 +1174,30 @@ export default function App() {
     window.setTimeout(() => searchInputRef.current?.focus(), 0);
   }, []);
 
+  const resolveMatch = useCallback(
+    async (item: Item, accept: boolean) => {
+      const cand = item.pendingMatch;
+      if (!cand) return;
+      await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) =>
+          it.id !== item.id
+            ? it
+            : accept
+              ? { ...cand, id: it.id, created: it.created, attachments: it.attachments, tags: it.tags, collections: it.collections, annotations: it.annotations, notes: it.notes, pendingMatch: undefined, modified: nowIso() }
+              : { ...it, pendingMatch: undefined, modified: nowIso() },
+        ),
+      }));
+    },
+    [commit],
+  );
+
+  const toggleFilter = useCallback((field: string, value: string) => {
+    const tok = `${field}:"${value.replace(/"/g, '')}"`;
+    setQuery((q) => (q.includes(tok) ? q.replace(tok, '').replace(/\s+/g, ' ').trim() : (q.trim() ? q.trim() + ' ' : '') + tok));
+  }, []);
+  const isFilterActive = useCallback((field: string, value: string) => query.includes(`${field}:"${value.replace(/"/g, '')}"`), [query]);
+
   const selectedItem = useMemo(
     () => (selectedId ? library.items.find((it) => it.id === selectedId) ?? null : null),
     [library, selectedId],
@@ -1057,7 +1213,7 @@ export default function App() {
       exportScope === 'all' ? libraryRef.current.items : exportScope === 'selected' ? selectedItems : filteredItems;
     const content = serializeExport(items, exportFormat);
     const mime =
-      exportFormat === 'scopus-csv'
+      exportFormat === 'scopus-csv' || exportFormat === 'kalim-csv'
         ? 'text/csv;charset=utf-8'
         : exportFormat === 'bibtex'
           ? 'application/x-bibtex;charset=utf-8'
@@ -1071,6 +1227,7 @@ export default function App() {
 
   const openAdd = useCallback((tab: 'doi' | 'title' | 'pdf' | 'import' = 'doi') => {
     setAddTab(tab);
+    setAttachTo(null);
     setModal('add');
   }, []);
 
@@ -1218,9 +1375,36 @@ export default function App() {
           <Icon name="menu" size={18} />
         </button>
         <div className="brand">
-          <span className="brand-mark">K</span>
+          <img className="brand-mark" src={import.meta.env.BASE_URL + 'logo.svg'} alt="" />
           <b className="brand-name">Kalim</b>
         </div>
+
+      <div className="view-tabs" role="tablist" aria-label="Visões">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={centerTab === 'library'}
+          className={'view-tab' + (centerTab === 'library' ? ' active' : '')}
+          onClick={() => setCenterTab('library')}
+        >
+          <Icon name="book" size={14} /> Biblioteca
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={centerTab === 'matrix'}
+          className={'view-tab' + (centerTab === 'matrix' ? ' active' : '')}
+          onClick={openMatrix}
+        >
+          <Icon name="columns" size={14} /> Fichamento
+        </button>
+        {docs.length > 0 && !viewer && (
+          <button type="button" className="view-tab" title="PDFs abertos" aria-label="PDFs abertos" onClick={() => setActiveDoc(docKey(docs[docs.length - 1]))}>
+            <Icon name="file" size={14} /> {docs.length}
+          </button>
+        )}
+      </div>
+
 
         <div
           className="search-wrap"
@@ -1301,7 +1485,7 @@ export default function App() {
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
           <div className="side-mobile-head">
             <div className="brand">
-              <span className="brand-mark">K</span>
+              <img className="brand-mark" src={import.meta.env.BASE_URL + 'logo.svg'} alt="" />
               <b className="brand-name">Kalim</b>
             </div>
             <button type="button" className="icon-btn" onClick={() => setSideOpen(false)} aria-label="Fechar navegação">
@@ -1311,7 +1495,6 @@ export default function App() {
 
           <div className="side-scroll">
             <div className="side-group">
-              <h3>Biblioteca</h3>
               <nav className="side-nav" aria-label="Biblioteca">
                 <button
                   type="button"
@@ -1349,74 +1532,19 @@ export default function App() {
             </div>
 
             <div className="side-group">
-              <h3>Filtros <em className="side-hint">combináveis</em></h3>
-              <nav className="side-nav" aria-label="Filtros">
-                {OTHER_FACETS.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={'side-item' + (facets.includes(id) ? ' active' : '')}
-                    aria-pressed={facets.includes(id)}
-                    onClick={() => {
-                      toggleFacet(id);
-                      setCenterTab('library');
-                      setSideOpen(false);
-                    }}
-                    title={`${FACET_LABELS[id]} · clique para combinar filtros`}
-                  >
-                    {facetIcon(id)}
-                    <span>{FACET_LABELS[id]}</span>
-                    <em>{counts[id]}</em>
-                  </button>
-                ))}
-              </nav>
+              <div className="side-head">
+                <h3>Pastas</h3>
+                <button type="button" className="icon-btn" title="Nova pasta" aria-label="Nova pasta" onClick={() => setNewFolder({ parent: '' })}><Icon name="plus" size={14} /></button>
+              </div>
+              <div className="ftree">
+                {renderFolderNodes('')}
+                {newFolder && newFolder.parent === '' && (
+                  <input autoFocus className="ftree-input" placeholder="Nome" onBlur={() => setNewFolder(null)} onKeyDown={(e) => { if (e.key === 'Escape') setNewFolder(null); if (e.key === 'Enter') { void createFolder('', (e.target as HTMLInputElement).value); setNewFolder(null); } }} />
+                )}
+              </div>
             </div>
 
-            <div className="side-group">
-              <h3>Síntese</h3>
-              <nav className="side-nav" aria-label="Síntese">
-                <button
-                  type="button"
-                  className={'side-item side-matrix' + (centerTab === 'matrix' && !selectedId ? ' active' : '')}
-                  onClick={openMatrix}
-                  title="Matriz de trechos: colunas por tag, linhas por artigo"
-                >
-                  <Icon name="columns" size={15} />
-                  <span>Matriz de trechos</span>
-                  <em>{matrixStats.totalTagged}</em>
-                </button>
-              </nav>
-            </div>
-
-            <div className="side-group">
-              <h3>Pastas</h3>
-              {folders.length > 0 ? (
-                <div className="tag-list">
-                  {folders.map((f) => {
-                    const n = library.items.filter((it) => (it.collections ?? []).includes(f)).length;
-                    return (
-                      <button
-                        key={f}
-                        type="button"
-                        className={'tag-row' + (folder === f ? ' on' : '')}
-                        onClick={() => {
-                          setFolder(folder === f ? null : f);
-                          setCenterTab('library');
-                          setSideOpen(false);
-                        }}
-                        title={`Pasta “${f}”`}
-                      >
-                        <span><Icon name="folder" size={12} /> {f}</span>
-                        <em>{n}</em>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="side-empty">Nenhuma pasta ainda.</p>
-              )}
-            </div>
-
+            {topTags.length > 0 && (
             <div className="side-group">
               <h3>Tags</h3>
               {topTags.length > 0 ? (
@@ -1438,10 +1566,9 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-              ) : (
-                <p className="side-empty">Nenhuma tag ainda.</p>
-              )}
+              ) : null}
             </div>
+            )}
           </div>
 
           <div className="side-account">
@@ -1464,7 +1591,7 @@ export default function App() {
                       <i className="dot green" /> GitHub conectado
                     </>
                   ) : (
-                    'Conta local · só neste navegador'
+                    ''
                   )}
                 </em>
               </span>
@@ -1514,28 +1641,6 @@ export default function App() {
         {sideOpen && <div className="side-backdrop" onClick={() => setSideOpen(false)} />}
 
         <section className="center">
-          <div className="view-tabs" role="tablist" aria-label="Visões da biblioteca">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={centerTab === 'library'}
-              className={'view-tab' + (centerTab === 'library' ? ' active' : '')}
-              onClick={() => setCenterTab('library')}
-            >
-              <Icon name="book" size={14} /> Biblioteca
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={centerTab === 'matrix'}
-              className={'view-tab' + (centerTab === 'matrix' ? ' active' : '')}
-              onClick={openMatrix}
-            >
-              <Icon name="columns" size={14} /> Síntese
-              {matrixStats.totalTagged > 0 && <em>{matrixStats.totalTagged}</em>}
-            </button>
-          </div>
-
           {centerTab === 'library' ? (
             <>
           <div className="center-head">
@@ -1544,96 +1649,20 @@ export default function App() {
               <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
-              <div className="filters-wrap">
-                <button
-                  type="button"
-                  className={'btn sm' + (facets.length ? ' on' : '')}
-                  onClick={() => setFiltersOpen((v) => !v)}
-                  disabled={!ready}
-                  aria-expanded={filtersOpen}
-                  aria-haspopup="dialog"
-                  title="Filtros combináveis (F)"
-                >
-                  <Icon name="filter" size={14} /> Filtros{facets.length ? ` (${facets.length})` : ''}
-                </button>
-                {filtersOpen && (
-                  <>
-                    <div className="pop-backdrop" onClick={() => setFiltersOpen(false)} />
-                    <div className="filters-pop" role="dialog" aria-label="Filtros combináveis">
-                      <div className="fp-title">Status de leitura <em>somam entre si</em></div>
-                      {STATUS_FACETS.map((id) => (
-                        <label key={id} className={'fp-row' + (facets.includes(id) ? ' on' : '')}>
-                          <input type="checkbox" checked={facets.includes(id)} onChange={() => toggleFacet(id)} />
-                          <span className="fp-label">{facetIcon(id)} {FACET_LABELS[id]}</span>
-                          <em>{scopedFacetCounts[id]}</em>
-                        </label>
-                      ))}
-                      <div className="fp-title">Outros filtros <em>combinam com o status</em></div>
-                      {OTHER_FACETS.map((id) => (
-                        <label key={id} className={'fp-row' + (facets.includes(id) ? ' on' : '')}>
-                          <input type="checkbox" checked={facets.includes(id)} onChange={() => toggleFacet(id)} />
-                          <span className="fp-label">{facetIcon(id)} {FACET_LABELS[id]}</span>
-                          <em>{scopedFacetCounts[id]}</em>
-                        </label>
-                      ))}
-                      <div className="fp-foot">
-                        <span>Também combine com pastas, tags e busca.</span>
-                        {facets.length > 0 && (
-                          <button type="button" className="link-btn" onClick={() => setFacets([])}>Limpar filtros</button>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
               <button
                 type="button"
-                className="btn sm"
+                className="icon-btn"
                 onClick={() => openExport()}
                 disabled={!ready || library.items.length === 0}
-                title="Exportar para LitSpace, SpaceCite ou Zotero (E)"
+                title="Exportar para o LitSpace (E)"
+                aria-label="Exportar"
               >
-                <Icon name="download" size={14} /> Exportar
+                <Icon name="download" size={16} />
               </button>
-              <details className="more-menu">
-                <summary className="icon-btn" aria-label="Mais ações" title="Mais ações">⋯</summary>
-                <div className="more-pop">
-                  <button
-                    type="button"
-                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void enrichPending(); }}
-                    disabled={!ready || !!busy || counts.pending === 0}
-                  >
-                    <Icon name="sparkles" size={13} /> Atualizar pendentes{counts.pending ? ` (${counts.pending})` : ''}
-                  </button>
-                  {mode === 'github' && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void reloadFromGitHub(); }}
-                      disabled={!!busy || saving}
-                    >
-                      <Icon name="refresh" size={13} /> Recarregar do GitHub
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); openMatrix(); }}
-                  >
-                    <Icon name="columns" size={13} /> Matriz de trechos{matrixStats.totalTagged ? ` (${matrixStats.totalTagged})` : ''}
-                  </button>
-                  <div className="mp-divider" />
-                  <div className="mp-keys" aria-label="Atalhos de teclado">
-                    <span><kbd>/</kbd> Buscar</span>
-                    <span><kbd>A</kbd> Adicionar</span>
-                    <span><kbd>F</kbd> Filtros</span>
-                    <span><kbd>E</kbd> Exportar</span>
-                    <span><kbd>Esc</kbd> Limpar seleção</span>
-                  </div>
-                </div>
-              </details>
             </div>
           </div>
 
-          <div className="center-sub">
+          <div className="center-sub" hidden={!hasAnyFilter}>
             <div className="active-filters">
               {facets.map((f) => (
                 <button key={f} type="button" className="fchip" onClick={() => toggleFacet(f)} title="Remover filtro">
@@ -1673,34 +1702,30 @@ export default function App() {
                 <option key={id} value={id}>{FACET_LABELS[id]}</option>
               ))}
             </select>
-            <label className="sortbox">
-              Ordenar
-              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                <option value="added">Mais recentes</option>
-                <option value="year">Ano</option>
-                <option value="citations">Mais citados</option>
-                <option value="title">Título (A–Z)</option>
-              </select>
-            </label>
           </div>
 
-          <div className="item-list" role="list">
-            {!ready && <div className="list-empty">Carregando biblioteca…</div>}
+          <div className="item-list" role="grid" aria-label="Itens">
+            <div className="tbl-head" role="row">
+              <span className="c-sel" />
+              {([['title', 'Título', 'c-title'], ['author', 'Autor', 'c-author'], ['year', 'Ano', 'c-year'], ['source', 'Publicação', 'c-source']] as Array<[SortKey, string, string]>).map(([k, label, cls]) => (
+                <button key={k} type="button" className={'c-h ' + cls + (sort === k ? ' on' : '')} onClick={() => clickSort(k)} title={k === 'year' ? 'Ordenar: mais antigos / mais novos' : 'Ordenar: A–Z / Z–A'}>
+                  {label}{sort === k && <span className={'sort-ar ' + sortDir}><Icon name="chevron" size={11} /></span>}
+                </button>
+              ))}
+              <span className="c-ind"><Icon name="file" size={13} /></span>
+            </div>
+            {!ready && <div className="list-empty">Carregando…</div>}
             {ready && filteredItems.length === 0 && (
               <div className="list-empty">
                 {library.items.length === 0 ? (
                   <>
                     <EmptyArt kind="library" />
-                    <h3>Sua biblioteca está vazia</h3>
-                    <p>Adicione por DOI, título, PDF ou arquivo do Zotero. Tudo fica salvo no seu repositório do GitHub.</p>
-                    <button type="button" className="btn primary" onClick={() => openAdd('doi')}><Icon name="plus" size={15} /> Adicionar referência</button>
+                    <button type="button" className="btn primary" onClick={() => openAdd('doi')}><Icon name="plus" size={15} /> Adicionar artigo</button>
                   </>
                 ) : (
                   <>
                     <EmptyArt kind="search" />
-                    <h3>Nenhum resultado{query ? ` para “${query}”` : ''}</h3>
-                    <p>Revise os termos da busca, tente um operador como <code>autor:</code> ou remova filtros ativos.</p>
-                    <button type="button" className="btn" onClick={clearAllFilters}>Limpar busca e filtros</button>
+                    <button type="button" className="btn" onClick={clearAllFilters}><Icon name="x" size={14} /> Limpar filtros</button>
                   </>
                 )}
               </div>
@@ -1709,137 +1734,49 @@ export default function App() {
               const selected = it.id === selectedId;
               const bulkChecked = selectedIds.has(it.id);
               const rs = it.readingStatus ?? 'toRead';
-              const hasNotes = Boolean(it.notes?.trim()) || Object.values(it.review ?? {}).some((v) => Boolean(v && String(v).trim()));
               const annCount = it.annotations?.length ?? 0;
-              const important = (it.tags ?? []).includes(IMPORTANT_TAG);
-              const firstAuthor = it.authors[0] ? it.authors[0].family || it.authors[0].name : '';
-              const pick = (text: string) => (e: React.MouseEvent) => {
-                e.stopPropagation();
-                setQuery(text);
-              };
+              const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
               return (
                 <div
                   key={it.id}
-                  role="listitem"
+                  role="row"
                   tabIndex={0}
-                  aria-current={selected ? 'true' : undefined}
+                  aria-selected={selected}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData('text/kalim-item', it.id)}
                   className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '')}
                   onClick={() => setSelectedId(it.id)}
+                  onDoubleClick={() => pdf && openAttachment(it, pdf)}
+                  onContextMenu={(e) => { e.preventDefault(); setSelectedId(it.id); setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), item: it }); }}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedId(it.id);
-                    }
+                    if (e.key === 'Enter') { e.preventDefault(); if (pdf) openAttachment(it, pdf); else setSelectedId(it.id); }
+                    if (e.key === ' ') { e.preventDefault(); setSelectedId(it.id); }
                   }}
                 >
-                  <input
-                    type="checkbox"
-                    className="row-check"
-                    checked={bulkChecked}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleSelect(it.id)}
-                    aria-label={`Selecionar ${it.title || 'item'} para ações em lote`}
-                    title="Selecionar para ações em lote"
-                  />
-                  <button
-                    type="button"
-                    className={'rstat btn-rstat ' + rs}
-                    title={(rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler') + ' · clique para alterar'}
-                    aria-label={'Status: ' + (rs === 'read' ? 'lido' : rs === 'reading' ? 'lendo' : 'a ler') + '. Clique para alterar.'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      cycleReading(it);
-                    }}
-                  />
-                  <div className="item-main">
-                    <div className="item-title">{it.title || <span className="missing">Sem título</span>}</div>
-                    <div className="item-meta">
-                      {it.authors.length > 0 ? (
-                        <button type="button" className="meta-btn" onClick={pick(`autor:"${firstAuthor}"`)} title={`Filtrar por ${firstAuthor}`}>
-                          {formatAuthorsShort(it.authors, 3)}
-                        </button>
-                      ) : null}
-                      {it.year ? (
-                        <span className="meta-sep"> · <button type="button" className="meta-btn" onClick={pick(`ano:${it.year}`)} title={`Filtrar por ${it.year}`}>{it.year}</button></span>
-                      ) : null}
-                      {it.source ? (
-                        <span className="meta-sep"> · <button type="button" className="meta-btn source" onClick={pick(`periódico:"${it.source}"`)} title={`Filtrar por ${it.source}`}>{it.source}</button></span>
-                      ) : null}
-                      {!it.authors.length && !it.year && !it.source ? <span>Sem metadados</span> : null}
-                    </div>
-                    {(it.tags.length > 0 || (it.collections?.length ?? 0) > 0) && (
-                      <div className="row-labels">
-                        {(it.collections ?? []).slice(0, 2).map((c) => (
-                          <button
-                            type="button"
-                            className="label-pill folder"
-                            key={'f-' + c}
-                            onClick={(e) => { e.stopPropagation(); setFolder(folder === c ? null : c); }}
-                            title={`Filtrar pela pasta ${c}`}
-                          >
-                            <Icon name="folder" size={10} /> {c}
-                          </button>
-                        ))}
-                        {it.tags.slice(0, 4).map((t) => (
-                          <button
-                            type="button"
-                            className={'label-pill tag-c' + tagColorIndex(t) + (t === IMPORTANT_TAG ? ' important' : '')}
-                            key={'t-' + t}
-                            onClick={(e) => { e.stopPropagation(); setTagFilter(tagFilter === t ? null : t); }}
-                            title={`Filtrar por #${t}`}
-                          >
-                            {t === IMPORTANT_TAG && <Icon name="star" size={9} />}{t}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="item-ind">
-                    <button
-                      type="button"
-                      className={'star-btn' + (important ? ' on' : '')}
-                      onClick={(e) => { e.stopPropagation(); toggleImportant(it); }}
-                      title={important ? 'Remover de Importantes' : 'Marcar como importante'}
-                      aria-label={important ? 'Remover de Importantes' : 'Marcar como importante'}
-                      aria-pressed={important}
-                    >
-                      <Icon name="star" size={14} />
-                    </button>
-                    {!it.enrichedAt && <i className="dot ochre" title="Sem metadados enriquecidos" />}
-                    {(hasNotes || annCount > 0) && (
-                      <span className="ind-note" title={annCount > 0 ? `${annCount} marcação(ões) no PDF` : 'Tem fichamento'}>
-                        <Icon name="check" size={12} />{annCount > 0 ? annCount : ''}
-                      </span>
-                    )}
-                    {it.citedByCount != null && (
-                      <span className="ind-cit" title="Citações (OpenAlex/Crossref)">{it.citedByCount.toLocaleString('pt-BR')} citações</span>
-                    )}
-                    {it.attachments.length > 0 && pdfTarget(it) ? (
-                      <button
-                        type="button"
-                        className="pdf-pill"
-                        title={`Abrir PDF: ${pdfTarget(it)!.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openAttachment(it, pdfTarget(it)!);
-                        }}
-                      >
-                        <Icon name="file" size={11} /> PDF{it.attachments.length > 1 ? ` ${it.attachments.length}` : ''}
+                  <span className="c-sel">
+                    <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
+                    <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
+                  </span>
+                  <span className="c-title" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
+                  <span className="c-author">{it.authors.length ? formatAuthorsShort(it.authors, 2) : ''}</span>
+                  <span className="c-year">{it.year ?? ''}</span>
+                  <span className="c-source" title={it.source}>{it.source ?? ''}</span>
+                  <span className="c-ind">
+                    {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
+                    {pdf && (
+                      <button type="button" className="pdf-pill" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
+                        <Icon name="file" size={14} />
                       </button>
-                    ) : it.attachments.length > 0 ? (
-                      <span className="ind-pdf" title={it.attachments.map((a) => a.name).join(', ')}>
-                        <Icon name="file" size={12} /> {it.attachments.length}
-                      </span>
-                    ) : null}
-                  </div>
+                    )}
+                  </span>
                 </div>
               );
             })}
           </div>
             </>
           ) : (
-            <MatrixView embedded items={library.items} onClose={() => setCenterTab('library')} onOpenExcerpt={openExcerpt} />
+            <MatrixView items={library.items} categories={library.categories} onRename={(c, n) => void renameCategory(c, n)} onOpenExcerpt={openExcerpt} />
           )}
         </section>
 
@@ -1854,7 +1791,10 @@ export default function App() {
           onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
           onOpenAttachment={openAttachment}
-          onOpenAddPdf={() => openAdd('pdf')}
+          onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(selectedId); }}
+          onToggleFilter={toggleFilter}
+          onResolveMatch={resolveMatch}
+          isFilterActive={isFilterActive}
           onBack={() => setSelectedId(null)}
           folders={folders}
           onToast={toast}
@@ -2021,24 +1961,74 @@ export default function App() {
         const vAtt = vItem?.attachments.find((a) => a.id === viewer.attachmentId);
         if (!vItem || !vAtt) return null;
         return (
-          <Suspense
-            fallback={
-              <div className="pdf-viewer">
-                <div className="pdf-status"><span className="spinner dark" /> Abrindo leitor de PDF…</div>
+          <div className="pdf-shell">
+            <div className="doc-tabs" role="tablist" aria-label="Documentos abertos">
+              <button type="button" className="doc-tab home" title="Biblioteca" aria-label="Biblioteca" onClick={() => setActiveDoc(null)}>
+                <Icon name="book" size={15} />
+              </button>
+              {docs.map((d) => {
+                const it = library.items.find((x) => x.id === d.itemId);
+                if (!it) return null;
+                const k = docKey(d);
+                const label = it.authors?.[0]?.family || it.authors?.[0]?.name || it.title;
+                return (
+                  <div key={k} className={'doc-tab' + (k === activeDoc ? ' active' : '')} role="tab" aria-selected={k === activeDoc}>
+                    <button type="button" className="doc-tab-main" title={it.title} onClick={() => setActiveDoc(k)}>
+                      <Icon name="file" size={13} /> <span>{label}{it.year ? ' ' + it.year : ''}</span>
+                    </button>
+                    <button type="button" className="doc-tab-x" title="Fechar aba" aria-label="Fechar aba" onClick={() => closeDocsWhere((x) => docKey(x) === k)}>
+                      <Icon name="x" size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <Suspense
+              fallback={
+                <div className="pdf-viewer">
+                  <div className="pdf-status"><span className="spinner dark" /></div>
+                </div>
+              }
+            >
+              <PdfViewer
+                key={docKey(viewer)}
+                item={vItem}
+                attachment={vAtt}
+                annotations={(vItem.annotations ?? []).filter((a) => a.attachmentId === vAtt.id)}
+                categories={library.categories}
+                initialPage={viewer.page}
+                loadBlob={loadAttachmentBlob}
+                onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
+                onExtractRefs={(refs, pg) => addRefsToItem(vItem.id, refs, pg)}
+                initialFind={viewer.find}
+                onClose={() => closeDocsWhere((x) => docKey(x) === docKey(viewer))}
+              />
+            </Suspense>
+          </div>
+        );
+      })()}
+      {ctxMenu && (() => {
+        const it = ctxMenu.item;
+        const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
+        return (
+          <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu" onClick={(e) => e.stopPropagation()}>
+            {pdf && <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); openAttachment(it, pdf); }}><Icon name="file" size={14} /> Abrir PDF</button>}
+            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); setSelectedId(it.id); openAdd('pdf'); setAttachTo(it.id); }}><Icon name="download" size={14} /> Buscar PDF</button>
+            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void handleSingleEnrich(it); }}><Icon name="search" size={14} /> {it.enrichedAt ? 'Atualizar metadados' : 'Buscar metadados'}</button>
+            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); toggleImportant(it); }}><Icon name="star" size={14} /> Importante</button>
+            {folders.length > 0 && (
+              <div className="ctx-sub">
+                <button type="button" role="menuitem"><Icon name="folder" size={14} /> Adicionar à pasta <Icon name="chevron" size={12} /></button>
+                <div className="ctx-menu ctx-submenu" role="menu">
+                  {folders.map((f) => (
+                    <button type="button" role="menuitem" key={f} onClick={() => { setCtxMenu(null); void moveToFolder(it.id, f); }}>{f.replace(/\//g, ' › ')}</button>
+                  ))}
+                </div>
               </div>
-            }
-          >
-            <PdfViewer
-              item={vItem}
-              attachment={vAtt}
-              annotations={(vItem.annotations ?? []).filter((a) => a.attachmentId === vAtt.id)}
-              knownTags={annotationTags}
-              initialPage={viewer.page}
-              loadBlob={loadAttachmentBlob}
-              onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
-              onClose={() => setViewer(null)}
-            />
-          </Suspense>
+            )}
+            <hr />
+            <button type="button" role="menuitem" className="danger" onClick={() => { setCtxMenu(null); setDeleteTarget({ kind: 'item', item: it }); }}><Icon name="trash" size={14} /> Excluir</button>
+          </div>
         );
       })()}
       {deleteTarget && (() => {

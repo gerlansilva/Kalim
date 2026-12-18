@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { exportBibTeX, parseBibTeX } from '../src/lib/bibtex';
 import { exportCslJson, parseCslJson } from '../src/lib/csl';
 import { exportRIS, parseRIS } from '../src/lib/ris';
-import { serializeExport, toScopusCsv } from '../src/lib/exporters';
+import { openAccessScopus, serializeExport, toKalimCsv, toScopusCsv } from '../src/lib/exporters';
 import { formatOpenAlexReference } from '../src/lib/openalex';
 import { enrichItem, mergeEnriched } from '../src/lib/enrich';
 import { detectFormat, findDuplicate, parseImportText } from '../src/lib/importers';
 import { DemoStorage, GitHubStorage, base64ToBytes, bytesToBase64, normalizeRepoPath, seedLibrary } from '../src/lib/storage';
 import { ConflictError } from '../src/types';
-import { buildMatrix, canonicalTag, collectAnnotationTags, matrixToCsv, matrixToMarkdown } from '../src/lib/matrix';
+import { abntInText, buildMatrix, matrixToCsv, matrixToLongCsv, matrixToMarkdown } from '../src/lib/matrix';
+import { categoryNames, migrateCategories } from '../src/lib/categories';
 import { analyzePaste } from '../src/lib/importers';
 import { abntCitation, citationKeyFor } from '../src/lib/citations';
 import { facetCounts, matchesFacets, matchesQuery, parseQuery, type FacetKey } from '../src/lib/search';
@@ -260,18 +261,42 @@ describe('importadores', () => {
 });
 
 describe('exportação LitSpace (CSV Scopus)', () => {
-  it('gera cabeçalho e linha compatíveis com o parser da Scopus', () => {
+  it('gera cabeçalho e linha no layout da Scopus', () => {
     const csv = toScopusCsv([baseItem()]);
     const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
-    expect(lines[0]).toContain('Authors,Author Full Names,Title,Year,Source title');
-    expect(lines[0]).toContain('Cited by,Abstract,Author Keywords,Index Keywords');
-    expect(lines[0]).toContain('References');
-    expect(lines[1]).toContain('Zupic, I.; Čater, T.');
+    expect(lines[0].startsWith('Authors,Author full names,Author(s) ID,Title,Year,Source title')).toBe(true);
+    expect(lines[0]).toContain('Cited by,DOI,Link,Affiliations,Authors with affiliations,Abstract,Author Keywords,Index Keywords');
+    expect(lines[0].endsWith('Open Access,Source,EID')).toBe(true);
+    expect(lines[0]).not.toContain('OpenAlex');
+    expect(lines[0]).not.toContain('Notes');
+    expect(lines[1]).toContain('Zupic I., Čater T.');
     expect(lines[1]).toContain('Zupic, Ivan; Čater, Tomaž');
-    expect(lines[1]).toContain('429,472');
+    expect(lines[1]).toContain(',429,472,');
     expect(lines[1]).toContain('ZUPIC I, ORGAN RES METHODS, 2015, 18, 429-472; ARIA M, J INFORMETR, 2017, 11, 959-975');
-    expect(lines[1]).toContain('1234');
+    expect(lines[1]).not.toContain('openalex:');
     expect(lines[2] ?? '').toBe('');
+  });
+
+  it('tem as mesmas 45 colunas, na mesma ordem, de um CSV real da Scopus', () => {
+    const header = toScopusCsv([baseItem()]).replace(/^\uFEFF/, '').split('\r\n')[0];
+    expect(header).toBe('Authors,Author full names,Author(s) ID,Title,Year,Source title,Volume,Issue,Art. No.,Page start,Page end,Cited by,DOI,Link,Affiliations,Authors with affiliations,Abstract,Author Keywords,Index Keywords,Molecular Sequence Numbers,Chemicals/CAS,Tradenames,Manufacturers,Funding Details,Funding Texts,References,Correspondence Address,Editors,Publisher,Sponsors,Conference name,Conference date,Conference location,Conference code,ISSN,ISBN,CODEN,PubMed ID,Language of Original Document,Abbreviated Source Title,Document Type,Publication Stage,Open Access,Source,EID');
+  });
+
+  it('escreve Open Access como a Scopus e deixa tags fora de Author Keywords', () => {
+    expect(openAccessScopus({ isOa: true, status: 'gold' })).toBe('All Open Access; Gold Open Access');
+    expect(openAccessScopus({ isOa: true })).toBe('All Open Access');
+    expect(openAccessScopus({ isOa: false })).toBe('');
+    const csv = toScopusCsv([baseItem({ tags: ['minha-tag'], notes: 'nota privada' })]);
+    expect(csv).not.toContain('minha-tag');
+    expect(csv).not.toContain('nota privada');
+    const full = toKalimCsv([baseItem({ tags: ['minha-tag'], notes: 'nota privada' })]);
+    expect(full).toContain('minha-tag');
+    expect(full).toContain('nota privada');
+  });
+
+  it('não apaga referências repetidas nem deixa ";" dentro de uma referência', () => {
+    const csv = toScopusCsv([baseItem({ references: ['A, 2000', 'A, 2000', 'B; título, 2001'] })]);
+    expect(csv).toContain('A, 2000; A, 2000; B, título, 2001');
   });
 
   it('escapa aspas, vírgulas e quebras de linha', () => {
@@ -746,7 +771,7 @@ describe('GitHubStorage', () => {
   });
 });
 
-describe('matriz de síntese (tags de marcações)', () => {
+describe('fichamento em matriz (categorias por cor)', () => {
   const ann = (id: string, page: number, text: string, extra: Partial<Annotation> = {}): Annotation => ({
     id,
     attachmentId: 'a1',
@@ -757,80 +782,89 @@ describe('matriz de síntese (tags de marcações)', () => {
     created: '2026-12-18T12:00:00.000Z',
     ...extra,
   });
-
   const paperNew = baseItem({
     id: 'p-new',
     title: 'Artigo novo',
     year: 2025,
-    doi: '10.1000/novo',
-    authors: [{ name: 'Ana Souza', family: 'Souza', given: 'Ana' }],
+    authors: [
+      { name: 'Ana Souza', family: 'Souza', given: 'Ana' },
+      { name: 'Bia Lima', family: 'Lima', given: 'Bia' },
+    ],
     annotations: [
-      ann('n1', 2, 'Trecho de método', { tag: 'método' }),
-      ann('n2', 3, 'Achado principal', { tag: 'Achados', note: 'Comparar com o outro', color: 'green' }),
-      ann('n3', 4, 'Sem tag não entra'),
+      ann('n1', 4, 'Segundo método', { color: 'green' }),
+      ann('n2', 2, 'Primeiro método', { color: 'green' }),
+      ann('n3', 3, 'Achado principal', { color: 'blue', note: 'Comparar' }),
     ],
   });
   const paperOld = baseItem({
     id: 'p-old',
     title: 'Artigo antigo',
     year: 2020,
-    annotations: [ann('o1', 1, 'Método clássico', { tag: 'MÉTODO' }), ann('o2', 5, 'Outro achado', { tag: 'achados' })],
+    authors: [{ name: 'A B', family: 'Zupic', given: 'A' }],
+    annotations: [ann('o1', 1, 'Objetivo antigo')],
   });
   const paperSem = baseItem({ id: 'p-sem', title: 'Sem trechos', year: 2026, annotations: [] });
 
-  it('normaliza e reaproveita tags existentes sem diferenciar maiúsculas', () => {
-    expect(canonicalTag('  MÉTODO  ', ['Método', 'Achados'])).toBe('Método');
-    expect(canonicalTag('lacuna', ['Método'])).toBe('lacuna');
-    expect(canonicalTag('   ', ['Método'])).toBeUndefined();
-    expect(canonicalTag('x'.repeat(60))?.length).toBe(40);
+  it('cita autores em ABNT no texto', () => {
+    expect(abntInText(paperNew)).toBe('(SOUZA; LIMA, 2025)');
+    expect(abntInText({ authors: ['A', 'B', 'C', 'D'].map((f) => ({ name: f, family: f })), year: 2021 })).toBe('(A et al., 2021)');
+    expect(abntInText({ authors: [], year: null })).toBe('(s.d.)');
   });
 
-  it('junta as tags de todos os PDFs em ordem alfabética', () => {
-    expect(collectAnnotationTags([paperNew, paperOld, paperSem])).toEqual(['Achados', 'método']);
-  });
-
-  it('monta colunas por tag e linhas por artigo, com trechos na coluna certa', () => {
+  it('monta colunas por cor e linhas por artigo, trechos ordenados por página', () => {
     const m = buildMatrix([paperNew, paperOld, paperSem]);
-    expect(m.columns.map((c) => c.tag)).toEqual(['Achados', 'método']);
-    expect(m.columns.find((c) => c.tag === 'método')?.count).toBe(2);
-    expect(m.columns.find((c) => c.tag === 'Achados')?.count).toBe(2);
+    expect(m.columns.map((c) => c.name)).toEqual(['Objetivo', 'Método', 'Resultados']);
     expect(m.rows.map((r) => r.item.id)).toEqual(['p-new', 'p-old']);
-    expect(m.totalTagged).toBe(4);
-    const newRow = m.rows[0];
-    const metodoKey = m.columns.find((c) => c.tag === 'método')!.key;
-    expect(newRow.cells[metodoKey].map((e) => e.text)).toEqual(['Trecho de método']);
-    const achadosKey = m.columns.find((c) => c.tag === 'Achados')!.key;
-    expect(newRow.cells[achadosKey][0]).toMatchObject({ page: 3, note: 'Comparar com o outro', color: 'green', itemId: 'p-new' });
-    expect(m.rows[1].cells[achadosKey].map((e) => e.text)).toEqual(['Outro achado']);
-    expect(newRow.total).toBe(2);
+    expect(m.total).toBe(4);
+    expect(m.rows[0].cells.green!.map((e) => e.text)).toEqual(['Primeiro método', 'Segundo método']);
+    expect(m.rows[0].cells.blue![0]).toMatchObject({ page: 3, note: 'Comparar' });
   });
 
-  it('exporta CSV e Markdown com cabeçalho por tag e trechos por célula', () => {
+  it('usa os nomes de categoria definidos pelo usuário', () => {
+    const m = buildMatrix([paperNew], { green: 'Procedimentos' });
+    expect(m.columns.find((c) => c.key === 'green')?.name).toBe('Procedimentos');
+  });
+
+  it('exporta trechos entre aspas com a página, em CSV largo, CSV longo e Markdown', () => {
     const m = buildMatrix([paperNew, paperOld]);
     const csv = matrixToCsv(m);
-    expect(csv.startsWith('\uFEFFArtigo,Ano,Autores,DOI,Achados,método\r\n')).toBe(true);
-    expect(csv).toContain('Artigo novo,2025,Souza,10.1000/novo,"p. 3: ""Achado principal"" — Comparar com o outro","p. 2: ""Trecho de método"""');
-    expect(csv).toContain('Artigo antigo,2020,Zupic; Čater,10.1177/1094428114562629,"p. 5: ""Outro achado""","p. 1: ""Método clássico"""');
+    expect(csv.startsWith('\uFEFFDocumento,Citação,Objetivo,Método,Resultados\r\n')).toBe(true);
+    expect(csv).toContain('“Primeiro método” (p. 2)\n“Segundo método” (p. 4)');
+    const long = matrixToLongCsv(m);
+    expect(long).toContain('Documento,Citação,Categoria,Trecho,Página,Nota');
+    expect(long).toContain('Artigo novo,"(SOUZA; LIMA, 2025)",Resultados,Achado principal,3,Comparar');
     const md = matrixToMarkdown(m);
-    expect(md).toContain('| Artigo | Ano | Achados | método |');
-    expect(md).toContain('p. 5: "Outro achado"');
-    expect(md).toContain('p. 1: "Método clássico"');
-    expect(md).toContain('**Artigo antigo** · *Organizational Research Methods*');
+    expect(md).toContain('**Artigo antigo**<br>(ZUPIC, 2020)');
+    expect(md).toContain('“Objetivo antigo” (p. 1)');
   });
 
-  it('devolve matriz vazia quando não há trechos com tag', () => {
-    const m = buildMatrix([paperSem, baseItem({ id: 'z', annotations: [ann('z1', 1, 'sem tag')] })]);
+  it('devolve matriz vazia quando não há marcações', () => {
+    const m = buildMatrix([paperSem]);
     expect(m.columns).toEqual([]);
     expect(m.rows).toEqual([]);
-    expect(m.totalTagged).toBe(0);
+    expect(m.total).toBe(0);
   });
 
-  it('converte códigos de país em nomes pt-BR', () => {
-    expect(countryName('PE')).toBe('Peru');
-    expect(countryName('BR')).toBe('Brasil');
-    expect(countryName('US')).toBe('Estados Unidos');
-    expect(countryName('')).toBe('');
-    expect(countryName('Brasil')).toBe('Brasil');
+  it('migra tags antigas para nomes de categoria pela cor mais usada', () => {
+    const lib = migrateCategories({
+      version: 1,
+      revision: 1,
+      updatedAt: '',
+      items: [
+        baseItem({
+          annotations: [
+            ann('x1', 1, 'a', { tag: 'método', color: 'green' }),
+            ann('x2', 1, 'b', { tag: 'método', color: 'green' }),
+            ann('x3', 1, 'c', { tag: 'lacuna', color: 'green' }),
+            ann('x4', 1, 'd', { tag: 'achados', color: 'blue' }),
+            ann('x5', 1, 'e'),
+          ],
+        }),
+      ],
+    });
+    expect(lib.categories).toEqual({ green: 'método', blue: 'achados' });
+    expect(migrateCategories(lib)).toBe(lib);
+    expect(categoryNames(lib.categories).yellow).toBe('Objetivo');
   });
 });
 

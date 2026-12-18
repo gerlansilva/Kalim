@@ -1,6 +1,10 @@
 import type { CSSProperties } from 'react';
 
 type IconName =
+  | 'edit'
+  | 'users'
+  | 'building'
+  | 'globe'
   | 'plus'
   | 'search'
   | 'settings'
@@ -56,10 +60,14 @@ const PATHS: Record<IconName, string> = {
   copy: 'M9 9h11v11H9V9ZM5 15H4V4h11v1',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   tag: 'M3 12V4h8l10 10-8 8L3 12Zm5-3h.01',
+  users: 'M16 20v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 9v-1a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  building: 'M4 21V4l8-2v19M12 8l8 2v11M2 21h20M8 8h.01M8 12h.01M8 16h.01M16 14h.01M16 18h.01',
+  globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20',
   paste: 'M9 4h6v3H9V4ZM7 5H5v15h14V5h-2M9 12h6m-6 4h4',
   chevronLeft: 'm14 6-6 6 6 6',
   chevronRight: 'm10 6 6 6-6 6',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  edit: 'M4 20h4L19 9l-4-4L4 16v4Zm9.5-13.5 4 4',
   quote: 'M5 11h5v5H5v-5Zm0 0c0-3 1.6-5 4.5-6M14 11h5v5h-5v-5Zm0 0c0-3 1.6-5 4.5-6',
 };
 

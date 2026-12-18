@@ -139,7 +139,7 @@ export function mergeEnriched(item: Item, input: MergeInput): Item {
   } else if (epmcAbstract) {
     base.abstract = epmcAbstract;
     base.abstractSource = 'europepmc';
-  } else if (item.abstractSource === 'manual' || item.abstractSource === 'import') {
+  } else if (item.abstractSource === 'manual' || item.abstractSource === 'import' || item.abstractSource === 'pdf') {
     base.abstract = item.abstract || '';
   } else if (!cr && !epmc) {
     base.abstract = item.abstract || '';
@@ -339,7 +339,7 @@ export async function enrichItem(item: Item, settings: EnrichSettings, options: 
     }
   }
 
-  const references = crRefs.length ? crRefs : oaRefs.length ? oaRefs : item.references ?? [];
+  const references = item.refPages?.length ? item.references ?? [] : crRefs.length ? crRefs : oaRefs.length ? oaRefs : item.references ?? [];
   return mergeEnriched(item, { crossref: cr, openalex: oa, europepmc: epmc, references });
 }
 

@@ -1,21 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Item } from '../types';
-import { buildMatrix, matrixToCsv, matrixToMarkdown } from '../lib/matrix';
-import { formatAuthorsShort, tagColorIndex } from '../lib/util';
+import { useMemo, useRef, useState } from 'react';
+import type { AnnotationColor, Item, Library } from '../types';
+import { abntInText, buildMatrix, excerptLine, matrixToCsv, matrixToLongCsv, matrixToMarkdown } from '../lib/matrix';
 import { Icon } from './Icon';
 
 interface MatrixViewProps {
   items: Item[];
-  onClose: () => void;
+  categories?: Library['categories'];
+  onRename: (color: AnnotationColor, name: string) => void;
   /** Abre o PDF do item na página do trecho clicado. */
   onOpenExcerpt: (itemId: string, attachmentId: string, page: number) => void;
-  /** Renderiza dentro da aba Síntese (sem o modal). */
-  embedded?: boolean;
 }
 
-function downloadText(name: string, text: string, mime: string) {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
+function download(name: string, text: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -25,160 +22,173 @@ function downloadText(name: string, text: string, mime: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function MatrixView({ items, onClose, onOpenExcerpt, embedded = false }: MatrixViewProps) {
-  const matrix = useMemo(() => buildMatrix(items), [items]);
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<number | null>(null);
+function ColumnName({ name, onSave }: { name: string; onSave: (v: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        className="fx-name"
+        title="Renomear categoria"
+        onClick={() => {
+          setValue(name);
+          setEditing(true);
+        }}
+      >
+        {name}
+      </button>
+    );
+  }
+  const done = () => {
+    setEditing(false);
+    if (value.trim() && value.trim() !== name) onSave(value.trim());
+  };
+  return (
+    <input
+      className="fx-name-input"
+      autoFocus
+      value={value}
+      maxLength={40}
+      aria-label="Nome da categoria"
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={done}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          setValue(name);
+          setEditing(false);
+        }
+      }}
+    />
+  );
+}
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!embedded && e.key === 'Escape') onClose();
-    };
-    if (!embedded) window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    };
-  }, [embedded, onClose]);
+export function MatrixView({ items, categories, onRename, onOpenExcerpt }: MatrixViewProps) {
+  const matrix = useMemo(() => buildMatrix(items, categories), [items, categories]);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [menu, setMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  const allOpen = matrix.rows.length > 0 && matrix.rows.every((r) => open[r.item.id]);
+  const toggleAll = () => setOpen(Object.fromEntries(matrix.rows.map((r) => [r.item.id, !allOpen])));
 
   async function copyMarkdown() {
+    setMenu(false);
     const md = matrixToMarkdown(matrix);
     try {
       await navigator.clipboard.writeText(md);
       setCopied(true);
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-      copyTimer.current = window.setTimeout(() => setCopied(false), 2200);
+      if (timer.current) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      downloadText('matriz-de-trechos.md', md, 'text/markdown;charset=utf-8');
+      download('fichamento.md', md, 'text/markdown;charset=utf-8');
     }
   }
 
-  const content = (
-    <>
-      <div className={embedded ? 'matrix-head matrix-head-inline' : 'modal-head matrix-head'}>
-        <div>
-          <h2 id="matrix-title">Matriz de trechos</h2>
-          <p className="modal-sub">
-            Cada tag de marcação vira uma coluna; cada artigo com trechos, uma linha. Clique num trecho para abrir o PDF na página.
-          </p>
-        </div>
-        {!embedded && (
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
-            <Icon name="x" />
-          </button>
-        )}
+  if (matrix.total === 0) {
+    return (
+      <div className="fx fx-empty">
+        <Icon name="quote" size={28} />
+        <p>Os trechos marcados nos PDFs aparecem aqui.</p>
       </div>
-
-        {matrix.totalTagged === 0 ? (
-          <div className="modal-body">
-            <div className="matrix-empty">
-              <div className="matrix-empty-icon"><Icon name="columns" size={22} /></div>
-              <h3>Sua matriz ainda está vazia</h3>
-              <p>
-                As colunas nascem das tags que você dá aos trechos marcados no PDF. A cada PDF lido, os trechos com a mesma tag
-                alimentam a mesma coluna.
-              </p>
-              <ol className="matrix-steps">
-                <li><span><b>Abra um PDF</b> pela lista ou pelo painel do artigo.</span></li>
-                <li><span><b>Selecione um trecho</b> e destaque, sublinhe ou tache.</span></li>
-                <li><span><b>Dê uma tag</b> ao trecho no card da marcação (ex.: método, achados, lacuna).</span></li>
-              </ol>
-              <button type="button" className="btn primary" onClick={onClose}>Voltar à biblioteca</button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="matrix-bar">
-              <div className="matrix-stats">
-                <span className="count-pill">{matrix.rows.length} artigo(s)</span>
-                <span className="count-pill">{matrix.columns.length} coluna(s)</span>
-                <span className="count-pill">{matrix.totalTagged} trecho(s)</span>
-              </div>
-              <div className="matrix-actions">
-                <button type="button" className="btn sm" onClick={() => void copyMarkdown()}>
-                  <Icon name={copied ? 'check' : 'file'} size={13} /> {copied ? 'Copiado' : 'Copiar Markdown'}
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => downloadText('matriz-de-trechos.csv', matrixToCsv(matrix), 'text/csv;charset=utf-8')}
-                >
-                  <Icon name="download" size={13} /> Exportar CSV
-                </button>
-              </div>
-            </div>
-
-            <div className="modal-body matrix-body">
-              <div className="matrix-scroll">
-                <table className="matrix-table">
-                  <thead>
-                    <tr>
-                      <th className="matrix-paper-col" scope="col">Artigo</th>
-                      {matrix.columns.map((col) => (
-                        <th key={col.key} scope="col" className={'matrix-tag-head tag-c' + tagColorIndex(col.tag)}>
-                          <span className="matrix-tag-label"><i className="tag-dot" />{col.tag}</span>
-                          <em>{col.count}</em>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matrix.rows.map((row) => (
-                      <tr key={row.item.id}>
-                        <th scope="row" className="matrix-paper">
-                          <div className="matrix-paper-title">{row.item.title || 'Sem título'}</div>
-                          <div className="matrix-paper-meta">
-                            {row.item.authors.length > 0 && <span>{formatAuthorsShort(row.item.authors, 2)}</span>}
-                            {row.item.year ? <span>{row.item.year}</span> : null}
-                            {row.item.source ? <em>{row.item.source}</em> : null}
-                          </div>
-                         </th>
-                        {matrix.columns.map((col) => {
-                          const list = row.cells[col.key] ?? [];
-                          return (
-                            <td key={col.key} className={list.length ? 'has-cell' : 'is-empty'}>
-                              {list.length === 0 ? (
-                                <span className="matrix-dash" aria-label="Sem trechos nesta coluna">—</span>
-                              ) : (
-                                list.map((ex) => (
-                                  <button
-                                    key={ex.annotationId}
-                                    type="button"
-                                    className={'matrix-excerpt sw-' + ex.color}
-                                    onClick={() => onOpenExcerpt(row.item.id, ex.attachmentId, ex.page)}
-                                    title={`Abrir PDF na página ${ex.page}`}
-                                  >
-                                    <span className="matrix-excerpt-page">p. {ex.page}</span>
-                                    <span className="matrix-excerpt-text">“{ex.text}”</span>
-                                    {ex.note && <span className="matrix-excerpt-note">{ex.note}</span>}
-                                  </button>
-                                ))
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="matrix-foot">
-              Para alimentar uma coluna, abra um PDF, selecione um trecho, marque e dê uma tag a ele. Tags iguais se somam na mesma
-              coluna em todos os artigos.
-            </div>
-          </>
-        )}
-    </>
-  );
-
-  if (embedded) return <div className="matrix-embed">{content}</div>;
+    );
+  }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-xl matrix-modal" role="dialog" aria-modal="true" aria-labelledby="matrix-title">
-        {content}
+    <div className="fx">
+      <div className="fx-bar">
+        <span className="fx-count">{matrix.rows.length} documentos · {matrix.total} trechos</span>
+        <span className="fx-spacer" />
+        <button type="button" className="icon-btn" onClick={toggleAll} title={allOpen ? 'Recolher tudo' : 'Expandir tudo'} aria-label={allOpen ? 'Recolher tudo' : 'Expandir tudo'}>
+          <Icon name="list" size={18} />
+        </button>
+        <div className="fx-menu-wrap">
+          <button type="button" className="btn sm" onClick={() => setMenu((v) => !v)} aria-expanded={menu}>
+            <Icon name={copied ? 'check' : 'download'} size={14} /> {copied ? 'Copiado' : 'Exportar'}
+          </button>
+          {menu && (
+            <div className="fx-menu" role="menu" onMouseLeave={() => setMenu(false)}>
+              <button type="button" role="menuitem" onClick={() => { setMenu(false); download('fichamento.csv', matrixToCsv(matrix), 'text/csv;charset=utf-8'); }}>
+                Tabela (CSV)
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setMenu(false); download('trechos.csv', matrixToLongCsv(matrix), 'text/csv;charset=utf-8'); }}>
+                Um trecho por linha (CSV)
+              </button>
+              <button type="button" role="menuitem" onClick={() => void copyMarkdown()}>
+                Copiar Markdown
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="fx-scroll">
+        <table className="fx-table">
+          <thead>
+            <tr>
+              <th scope="col" className="fx-doc-col">Documento</th>
+              {matrix.columns.map((col) => (
+                <th key={col.key} scope="col">
+                  <i className={'fx-dot hl-' + col.key} aria-hidden="true" />
+                  <ColumnName name={col.name} onSave={(v) => onRename(col.key, v)} />
+                  <em>{col.count}</em>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {matrix.rows.map((row) => {
+              const expanded = !!open[row.item.id];
+              return (
+                <tr key={row.item.id}>
+                  <th scope="row" className="fx-doc">
+                    <button
+                      type="button"
+                      className={'fx-row-toggle' + (expanded ? ' open' : '')}
+                      onClick={() => setOpen((o) => ({ ...o, [row.item.id]: !expanded }))}
+                      aria-expanded={expanded}
+                      title={expanded ? 'Recolher' : 'Expandir'}
+                      aria-label={expanded ? 'Recolher linha' : 'Expandir linha'}
+                    >
+                      <Icon name="chevron" size={14} />
+                    </button>
+                    <div className="fx-title">{row.item.title || 'Sem título'}</div>
+                    <div className="fx-cite">{abntInText(row.item)}</div>
+                  </th>
+                  {matrix.columns.map((col) => {
+                    const list = row.cells[col.key] ?? [];
+                    if (!list.length) return <td key={col.key} className="fx-none">·</td>;
+                    const shown = expanded ? list : list.slice(0, 1);
+                    return (
+                      <td key={col.key}>
+                        <div className={expanded ? '' : 'fx-clamp'}>
+                          {shown.map((ex) => (
+                            <button
+                              key={ex.annotationId}
+                              type="button"
+                              className="fx-quote"
+                              onClick={() => onOpenExcerpt(row.item.id, ex.attachmentId, ex.page)}
+                              title={ex.note ? `Nota: ${ex.note}` : `Abrir o PDF na página ${ex.page}`}
+                            >
+                              {excerptLine(ex)}
+                            </button>
+                          ))}
+                        </div>
+                        {!expanded && list.length > 1 && (
+                          <button type="button" className="fx-more" onClick={() => setOpen((o) => ({ ...o, [row.item.id]: true }))}>
+                            +{list.length - 1} {list.length > 2 ? 'trechos' : 'trecho'}
+                          </button>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

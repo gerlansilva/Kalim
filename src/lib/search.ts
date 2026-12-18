@@ -100,7 +100,7 @@ export function facetCounts(items: Item[]): Record<FacetKey, number> {
 
 /* ---------------------------------- busca ---------------------------------- */
 
-export type SearchField = 'author' | 'title' | 'year' | 'journal' | 'tag' | 'folder' | 'doi' | 'type' | 'notes' | 'abstract' | 'is';
+export type SearchField = 'author' | 'title' | 'year' | 'journal' | 'tag' | 'folder' | 'doi' | 'type' | 'notes' | 'abstract' | 'is' | 'kw' | 'ies' | 'pais';
 
 const FIELD_ALIASES: Record<string, SearchField> = {
   autor: 'author',
@@ -132,6 +132,14 @@ const FIELD_ALIASES: Record<string, SearchField> = {
   abstract: 'abstract',
   is: 'is',
   eh: 'is',
+  kw: 'kw',
+  palavra: 'kw',
+  palavrachave: 'kw',
+  keyword: 'kw',
+  ies: 'ies',
+  instituicao: 'ies',
+  pais: 'pais',
+  country: 'pais',
 };
 
 export interface QueryTerm {
@@ -278,6 +286,12 @@ function fieldText(item: Item, field: SearchField): string {
       return (item.tags ?? []).join(' ');
     case 'folder':
       return (item.collections ?? []).join(' ');
+    case 'kw':
+      return [...(item.keywords ?? []), ...(item.keywordsPlus ?? [])].join(' ; ');
+    case 'ies':
+      return [...(item.institutions ?? []), ...(item.affiliations ?? [])].join(' ; ');
+    case 'pais':
+      return (item.countries ?? []).join(' ; ');
     case 'doi':
       return item.doi ?? '';
     case 'type':

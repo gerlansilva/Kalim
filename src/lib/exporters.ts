@@ -1,20 +1,24 @@
-import type { Item } from '../types';
+import { toScopusReference } from './refparse';
+import type { Author, Item } from '../types';
 import { exportBibTeX } from './bibtex';
 import { exportCslJson } from './csl';
 import { exportRIS } from './ris';
 import {
   cleanText,
   documentTypeLabel,
+  authorFamily,
+  authorGiven,
   formatAuthorFull,
-  formatAuthorScopus,
   formatDoiUrl,
+  initialsOf,
   uniqueStrings,
 } from './util';
 
-export type ExportFormat = 'scopus-csv' | 'litspace-json' | 'bibtex' | 'ris' | 'csl-json';
+export type ExportFormat = 'scopus-csv' | 'kalim-csv' | 'litspace-json' | 'bibtex' | 'ris' | 'csl-json';
 
 export const EXPORT_LABELS: Record<ExportFormat, string> = {
-  'scopus-csv': 'CSV (LitSpace / SpaceCite)',
+  'scopus-csv': 'CSV Scopus (LitSpace)',
+  'kalim-csv': 'CSV Kalim completo',
   'litspace-json': 'JSON (LitSpace)',
   bibtex: 'BibTeX (Zotero)',
   ris: 'RIS (Zotero / LitSpace)',
@@ -23,6 +27,7 @@ export const EXPORT_LABELS: Record<ExportFormat, string> = {
 
 export const EXPORT_EXTENSIONS: Record<ExportFormat, string> = {
   'scopus-csv': 'csv',
+  'kalim-csv': 'csv',
   'litspace-json': 'json',
   bibtex: 'bib',
   ris: 'ris',
@@ -43,87 +48,182 @@ function splitPages(pages?: string): { start: string; end: string } {
   return { start: p, end: '' };
 }
 
+/** Colunas na mesma ordem do CSV real da Scopus (45 colunas); as que o Kalim não tem ficam vazias. */
 const SCOPUS_HEADERS = [
   'Authors',
-  'Author Full Names',
+  'Author full names',
+  'Author(s) ID',
   'Title',
   'Year',
   'Source title',
   'Volume',
   'Issue',
+  'Art. No.',
   'Page start',
   'Page end',
+  'Cited by',
   'DOI',
   'Link',
-  'EID',
-  'Cited by',
+  'Affiliations',
+  'Authors with affiliations',
   'Abstract',
   'Author Keywords',
   'Index Keywords',
-  'Subject area',
-  'Affiliations',
-  'Document Type',
-  'Language of Original Document',
+  'Molecular Sequence Numbers',
+  'Chemicals/CAS',
+  'Tradenames',
+  'Manufacturers',
+  'Funding Details',
+  'Funding Texts',
   'References',
-  'Open Access',
-  'OA Status',
-  'OA URL',
-  'OA PDF URL',
-  'OpenAlex ID',
-  'Concepts',
-  'Topics',
-  'Countries',
-  'Institutions',
-  'ISSN',
+  'Correspondence Address',
+  'Editors',
   'Publisher',
-  'Tags',
-  'Notes',
-  'Item Type',
-  'Enriched At',
+  'Sponsors',
+  'Conference name',
+  'Conference date',
+  'Conference location',
+  'Conference code',
+  'ISSN',
+  'ISBN',
+  'CODEN',
+  'PubMed ID',
+  'Language of Original Document',
+  'Abbreviated Source Title',
+  'Document Type',
+  'Publication Stage',
+  'Open Access',
+  'Source',
+  'EID',
 ];
+
+/** "Silva G.A." — autor no padrão da Scopus (sem vírgula entre sobrenome e iniciais, iniciais coladas). */
+export function authorScopusStyle(a: Author): string {
+  const family = authorFamily(a);
+  const ini = initialsOf(authorGiven(a)).replace(/\s+/g, '');
+  if (family && ini) return `${family} ${ini}`;
+  return family || a.name || '';
+}
+
+/** Texto de "Open Access" como a Scopus escreve. */
+export function openAccessScopus(oa: Item['openAccess']): string {
+  if (!oa || !oa.isOa) return '';
+  const map: Record<string, string> = {
+    gold: 'All Open Access; Gold Open Access',
+    green: 'All Open Access; Green Open Access',
+    hybrid: 'All Open Access; Hybrid Gold Open Access',
+    bronze: 'All Open Access; Bronze Open Access',
+  };
+  return map[String(oa.status || '').toLowerCase()] ?? 'All Open Access';
+}
+
+function pageCount(start: string, end: string): string {
+  const a = Number(start);
+  const b = Number(end);
+  return Number.isInteger(a) && Number.isInteger(b) && b >= a ? String(b - a + 1) : '';
+}
+
+/** Referência sem ";" interno, porque o ";" separa as referências na coluna References. */
+function oneReference(ref: string): string {
+  return toScopusReference(ref);
+}
 
 export function toScopusCsv(items: Item[]): string {
   const lines: string[] = [SCOPUS_HEADERS.map(csvCell).join(',')];
   for (const item of items) {
     const { start, end } = splitPages(item.pages);
-    const authorKeywords = uniqueStrings([...(item.keywords ?? []), ...(item.tags ?? [])]);
-    const indexKeywords = uniqueStrings(item.keywordsPlus ?? []);
-    const concepts = (item.concepts ?? []).map((c) => c.name).filter(Boolean);
+    const num = /^\d+$/.test(start) && (!end || /^\d+$/.test(end));
+    const artNo = !end && start && !num ? start : '';
     const row: unknown[] = [
-      item.authors.map(formatAuthorScopus).join('; '),
+      item.authors.map(authorScopusStyle).join(', '),
       item.authors.map(formatAuthorFull).join('; '),
+      '',
       cleanText(item.title || ''),
       item.year ?? '',
       cleanText(item.source || ''),
       cleanText(item.volume || ''),
       cleanText(item.issue || ''),
-      start,
-      end,
+      artNo,
+      artNo ? '' : start,
+      artNo ? '' : end,
+      item.citedByCount ?? '',
       cleanText(item.doi || ''),
       cleanText(item.url || formatDoiUrl(item.doi)),
-      item.openAlexId ? `openalex:${item.openAlexId}` : item.doi ? `doi:${item.doi}` : item.id,
-      item.citedByCount ?? '',
-      cleanText(item.abstract || ''),
-      authorKeywords.join('; '),
-      indexKeywords.join('; '),
-      uniqueStrings(item.subjects ?? []).join('; '),
       uniqueStrings(item.affiliations ?? []).join('; '),
-      documentTypeLabel(item.itemType),
+      '',
+      cleanText(item.abstract || ''),
+      uniqueStrings(item.keywords ?? []).join('; '),
+      uniqueStrings(item.keywordsPlus ?? []).join('; '),
+      '', '', '', '', '', '',
+      (item.references ?? []).map(oneReference).filter(Boolean).join('; '),
+      '', '',
+      item.publisher || '',
+      '', '', '', '', '',
+      item.issn || '',
+      item.isbn || '',
+      '',
+      '',
       item.language || '',
-      uniqueStrings(item.references ?? []).join('; '),
-      item.openAccess ? (item.openAccess.isOa ? 'true' : 'false') : '',
+      '',
+      documentTypeLabel(item.itemType),
+      '',
+      openAccessScopus(item.openAccess),
+      '',
+      '',
+    ];
+    lines.push(row.map(csvCell).join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+const KALIM_HEADERS = [
+  'Authors',
+  'Title',
+  'Year',
+  'Source title',
+  'DOI',
+  'Cited by',
+  'ID Kalim',
+  'OpenAlex ID',
+  'Tags',
+  'Notes',
+  'Reading status',
+  'Concepts',
+  'Topics',
+  'Subject area',
+  'Countries',
+  'Institutions',
+  'OA status',
+  'OA URL',
+  'OA PDF URL',
+  'Item Type',
+  'Enriched At',
+];
+
+/** Exportação completa do Kalim: o que não existe na Scopus (tags, notas, conceitos, OpenAlex). */
+export function toKalimCsv(items: Item[]): string {
+  const lines: string[] = [KALIM_HEADERS.map(csvCell).join(',')];
+  for (const item of items) {
+    const row: unknown[] = [
+      item.authors.map(authorScopusStyle).join('; '),
+      cleanText(item.title || ''),
+      item.year ?? '',
+      cleanText(item.source || ''),
+      cleanText(item.doi || ''),
+      item.citedByCount ?? '',
+      item.id,
+      item.openAlexId || '',
+      (item.tags ?? []).join('; '),
+      cleanText(item.notes || ''),
+      item.readingStatus || '',
+      (item.concepts ?? []).map((c) => c.name).filter(Boolean).join('; '),
+      uniqueStrings(item.topics ?? []).join('; '),
+      uniqueStrings(item.subjects ?? []).join('; '),
+      uniqueStrings(item.countries ?? []).join('; '),
+      uniqueStrings(item.institutions ?? []).join('; '),
       item.openAccess?.status || '',
       item.openAccess?.url || '',
       item.openAccess?.pdfUrl || '',
-      item.openAlexId || '',
-      concepts.join('; '),
-      uniqueStrings(item.topics ?? []).join('; '),
-      uniqueStrings(item.countries ?? []).join('; '),
-      uniqueStrings(item.institutions ?? []).join('; '),
-      item.issn || '',
-      item.publisher || '',
-      (item.tags ?? []).join('; '),
-      cleanText(item.notes || ''),
       item.itemType,
       item.enrichedAt || '',
     ];
@@ -182,6 +282,8 @@ export function serializeExport(items: Item[], format: ExportFormat): string {
   switch (format) {
     case 'scopus-csv':
       return toScopusCsv(items);
+    case 'kalim-csv':
+      return toKalimCsv(items);
     case 'litspace-json':
       return toLitSpaceJson(items);
     case 'bibtex':

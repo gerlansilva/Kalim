@@ -93,7 +93,7 @@ export interface Item {
   isbn?: string;
   abstract?: string;
   /** Origem do resumo: Crossref (editora), Europe PMC (PubMed), importação (Zotero) ou edição manual. Nunca OpenAlex/IA. */
-  abstractSource?: 'crossref' | 'europepmc' | 'import' | 'manual';
+  abstractSource?: 'crossref' | 'europepmc' | 'import' | 'manual' | 'pdf';
   language?: string;
 
   /** Palavras-chave do autor (Zotero/BibTeX/RIS/Europe PMC). */
@@ -123,6 +123,10 @@ export interface Item {
   collections?: string[];
   /** Status de leitura para revisão de literatura (ausente = 'toRead'). */
   readingStatus?: ReadingStatus;
+  /** Registro externo (Crossref etc.) que não confere com o PDF: aguarda ✓ ou ✗ do usuário. */
+  pendingMatch?: Item;
+  /** Página do PDF em que cada referência começa (mesma ordem de references); só existe quando a lista foi lida do PDF. */
+  refPages?: number[];
   /** Fichamento estruturado. */
   review?: ItemReview;
 
@@ -141,6 +145,9 @@ export interface Library {
   revision: number;
   updatedAt: string;
   items: Item[];
+  /** Nome da categoria de cada cor de marca-texto (coluna do fichamento). */
+  folders?: string[];
+  categories?: Partial<Record<AnnotationColor, string>>;
 }
 
 export interface Settings {

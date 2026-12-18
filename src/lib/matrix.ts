@@ -1,5 +1,6 @@
-import type { Annotation, Item } from '../types';
+import type { Annotation, AnnotationColor, Item, Library } from '../types';
 import { authorFamily } from './util';
+import { COLOR_ORDER, categoryNames, type CategoryNames } from './categories';
 
 export interface MatrixExcerpt {
   annotationId: string;
@@ -12,80 +13,52 @@ export interface MatrixExcerpt {
 }
 
 export interface MatrixColumn {
-  /** Chave normalizada da tag (minúsculas). */
-  key: string;
-  /** Rótulo canônico exibido no cabeçalho. */
-  tag: string;
+  /** A coluna é a cor do marca-texto. */
+  key: AnnotationColor;
+  /** Nome da categoria dessa cor. */
+  name: string;
   count: number;
 }
 
 export interface MatrixRow {
   item: Item;
-  /** Trechos por chave de tag. */
-  cells: Record<string, MatrixExcerpt[]>;
+  /** Trechos por cor. */
+  cells: Partial<Record<AnnotationColor, MatrixExcerpt[]>>;
   total: number;
 }
 
 export interface Matrix {
   columns: MatrixColumn[];
   rows: MatrixRow[];
-  totalTagged: number;
+  total: number;
 }
 
-export function tagKey(tag: string): string {
-  return String(tag || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLocaleLowerCase('pt-BR');
-}
-
-/** Reaproveita a grafia de uma tag existente (sem diferenciar maiúsculas) ou limpa a nova. */
-export function canonicalTag(raw: string, known: string[] = []): string | undefined {
-  const clean = String(raw || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 40);
-  if (!clean) return undefined;
-  const key = tagKey(clean);
-  return known.find((k) => tagKey(k) === key) ?? clean;
-}
-
-/** Todas as tags de marcações da biblioteca, em ordem alfabética pt-BR. */
-export function collectAnnotationTags(items: Item[]): string[] {
-  const map = new Map<string, string>();
-  for (const it of items) {
-    for (const a of it.annotations ?? []) {
-      const label = String(a.tag || '').replace(/\s+/g, ' ').trim();
-      if (!label) continue;
-      const key = tagKey(label);
-      if (!map.has(key)) map.set(key, label);
-    }
-  }
-  return [...map.values()].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+/** Citação de autor no texto, em ABNT: (SILVA; SOUZA, 2021) ou (SILVA et al., 2021). */
+export function abntInText(item: Pick<Item, 'authors' | 'year'>): string {
+  const fam = item.authors.map((a) => (authorFamily(a) || a.name || '').toLocaleUpperCase('pt-BR')).filter(Boolean);
+  const who = fam.length === 0 ? '' : fam.length >= 4 ? `${fam[0]} et al.` : fam.join('; ');
+  const year = item.year != null ? String(item.year) : 's.d.';
+  return `(${who ? `${who}, ` : ''}${year})`;
 }
 
 /**
- * Matriz de síntese: linhas = artigos com trechos marcados; colunas = tags das marcações.
- * A mesma tag alimenta a mesma coluna em todos os PDFs lidos.
+ * Fichamento em matriz: uma linha por artigo, uma coluna por categoria (cor do marca-texto).
+ * Só aparecem as colunas que têm pelo menos um trecho.
  */
-export function buildMatrix(items: Item[]): Matrix {
-  const columns: MatrixColumn[] = collectAnnotationTags(items).map((tag) => ({ key: tagKey(tag), tag, count: 0 }));
-  const byKey = new Map(columns.map((c) => [c.key, c]));
-
+export function buildMatrix(items: Item[], categories?: Library['categories']): Matrix {
+  const names: CategoryNames = categoryNames(categories);
+  const counts: Record<string, number> = {};
   const rows: MatrixRow[] = [];
-  let totalTagged = 0;
+  let total = 0;
   for (const item of items) {
     const anns = [...(item.annotations ?? [])].sort(
       (a, b) => a.page - b.page || String(a.created || '').localeCompare(String(b.created || '')),
     );
-    const cells: Record<string, MatrixExcerpt[]> = {};
-    let total = 0;
+    const cells: MatrixRow['cells'] = {};
+    let n = 0;
     for (const a of anns) {
-      const key = tagKey(a.tag || '');
-      if (!key) continue;
-      const col = byKey.get(key);
-      if (!col) continue;
-      const excerpt: MatrixExcerpt = {
+      if (!COLOR_ORDER.includes(a.color)) continue;
+      (cells[a.color] ??= []).push({
         annotationId: a.id,
         itemId: item.id,
         attachmentId: a.attachmentId,
@@ -93,14 +66,13 @@ export function buildMatrix(items: Item[]): Matrix {
         text: a.text,
         note: a.note?.trim() || undefined,
         color: a.color,
-      };
-      (cells[key] ??= []).push(excerpt);
-      col.count++;
-      total++;
+      });
+      counts[a.color] = (counts[a.color] ?? 0) + 1;
+      n++;
     }
-    if (total > 0) {
-      totalTagged += total;
-      rows.push({ item, cells, total });
+    if (n > 0) {
+      total += n;
+      rows.push({ item, cells, total: n });
     }
   }
   rows.sort(
@@ -108,13 +80,17 @@ export function buildMatrix(items: Item[]): Matrix {
       (b.item.year ?? 0) - (a.item.year ?? 0) ||
       (a.item.title || '').localeCompare(b.item.title || '', 'pt-BR', { sensitivity: 'base' }),
   );
-  return { columns, rows, totalTagged };
+  const columns: MatrixColumn[] = COLOR_ORDER.filter((c) => counts[c]).map((c) => ({
+    key: c,
+    name: names[c],
+    count: counts[c],
+  }));
+  return { columns, rows, total };
 }
 
-/** Linha de um trecho na matriz: página, texto entre aspas e nota, se houver. */
-export function matrixExcerptLine(ex: Pick<MatrixExcerpt, 'page' | 'text' | 'note'>): string {
-  const note = ex.note ? ` — ${ex.note}` : '';
-  return `p. ${ex.page}: "${ex.text}"${note}`;
+/** Trecho entre aspas seguido da página: “texto” (p. 3). */
+export function excerptLine(ex: Pick<MatrixExcerpt, 'page' | 'text'>): string {
+  return `“${ex.text}” (p. ${ex.page})`;
 }
 
 function csvCell(value: string): string {
@@ -122,45 +98,49 @@ function csvCell(value: string): string {
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-/** CSV da matriz: uma linha por artigo, uma coluna por tag, trechos separados por " | ". */
+/** CSV largo: uma linha por artigo, uma coluna por categoria, trechos separados por quebra de linha. */
 export function matrixToCsv(matrix: Matrix): string {
-  const header = ['Artigo', 'Ano', 'Autores', 'DOI', ...matrix.columns.map((c) => c.tag)];
+  const header = ['Documento', 'Citação', ...matrix.columns.map((c) => c.name)];
   const lines = [header.map(csvCell).join(',')];
   for (const row of matrix.rows) {
-    const authors = row.item.authors
-      .map((a) => authorFamily(a) || a.name)
-      .filter(Boolean)
-      .join('; ');
     const cells = [
       row.item.title || '',
-      row.item.year != null ? String(row.item.year) : '',
-      authors,
-      row.item.doi || '',
-      ...matrix.columns.map((col) => (row.cells[col.key] ?? []).map(matrixExcerptLine).join(' | ')),
+      abntInText(row.item),
+      ...matrix.columns.map((col) => (row.cells[col.key] ?? []).map(excerptLine).join('\n')),
     ];
     lines.push(cells.map(csvCell).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
-/** Tabela Markdown da matriz (para colar em fichamentos, Obsidian, Word etc.). */
+/** CSV longo: um trecho por linha (para Excel, NVivo, Atlas.ti). */
+export function matrixToLongCsv(matrix: Matrix): string {
+  const names = new Map(matrix.columns.map((c) => [c.key, c.name]));
+  const lines = [['Documento', 'Citação', 'Categoria', 'Trecho', 'Página', 'Nota'].map(csvCell).join(',')];
+  for (const row of matrix.rows) {
+    for (const col of matrix.columns) {
+      for (const ex of row.cells[col.key] ?? []) {
+        lines.push(
+          [row.item.title || '', abntInText(row.item), names.get(col.key) ?? '', ex.text, String(ex.page), ex.note ?? '']
+            .map(csvCell)
+            .join(','),
+        );
+      }
+    }
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+/** Tabela Markdown do fichamento (para colar em Obsidian, Word etc.). */
 export function matrixToMarkdown(matrix: Matrix): string {
   const clean = (s: string) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
-  const header = ['Artigo', 'Ano', ...matrix.columns.map((c) => c.tag)];
-  const lines = [
-    `| ${header.map(clean).join(' | ')} |`,
-    `| ${header.map(() => '---').join(' | ')} |`,
-  ];
+  const header = ['Documento', ...matrix.columns.map((c) => c.name)];
+  const lines = [`| ${header.map(clean).join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
   for (const row of matrix.rows) {
-    const title = `**${clean(row.item.title || 'Sem título')}**${row.item.source ? ` · *${clean(row.item.source)}*` : ''}`;
+    const doc = `**${clean(row.item.title || 'Sem título')}**<br>${clean(abntInText(row.item))}`;
     const cells = [
-      title,
-      row.item.year != null ? String(row.item.year) : '',
-      ...matrix.columns.map((col) =>
-        (row.cells[col.key] ?? [])
-          .map((ex) => clean(matrixExcerptLine(ex)))
-          .join('<br>'),
-      ),
+      doc,
+      ...matrix.columns.map((col) => (row.cells[col.key] ?? []).map((ex) => clean(excerptLine(ex))).join('<br>')),
     ];
     lines.push(`| ${cells.join(' | ')} |`);
   }

@@ -1,3 +1,4 @@
+import { migrateCategories } from './categories';
 import type { Attachment, Library } from '../types';
 import { ConflictError } from '../types';
 import { newItem, nowIso, uid } from './util';
@@ -28,7 +29,7 @@ export interface StorageAdapter {
 
 /** Garante campos adicionados depois (bibliotecas antigas no GitHub/localStorage). */
 export function normalizeLibrary(lib: Library): Library {
-  return {
+  return migrateCategories({
     ...lib,
     items: (lib.items ?? []).map((it) => ({
       ...it,
@@ -46,7 +47,7 @@ export function normalizeLibrary(lib: Library): Library {
       institutions: Array.isArray(it.institutions) ? it.institutions : [],
       countries: Array.isArray(it.countries) ? it.countries : [],
     })),
-  };
+  });
 }
 
 /* --------------------- IndexedDB (PDFs no modo local) --------------------- */

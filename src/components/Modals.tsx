@@ -131,7 +131,8 @@ export function ExportModal({
 }: ExportModalProps) {
   const exportCount = scope === 'filtered' ? filteredCount : scope === 'selected' ? selectedCount : allCount;
   const formats: Array<[ExportFormat, string]> = [
-    ['scopus-csv', 'Scopus / SpaceCite / LitSpace — com referências e citações'],
+    ['scopus-csv', 'LitSpace (formato Scopus)'],
+    ['kalim-csv', 'Tabela completa, com tags e notas'],
     ['litspace-json', 'LitSpace — biblioteca completa'],
     ['bibtex', 'Zotero, Litmaps'],
     ['ris', 'Zotero e similares'],
@@ -143,7 +144,6 @@ export function ExportModal({
         <div className="modal-head">
           <div>
             <h2>Exportar biblioteca</h2>
-            <p className="modal-sub">Baixa só um arquivo; a biblioteca não muda.</p>
           </div>
           <button className="icon-btn" onClick={onCancel} aria-label="Fechar"><Icon name="x" /></button>
         </div>
@@ -155,7 +155,6 @@ export function ExportModal({
                 <input type="radio" name="export-scope" checked={scope === 'selected'} onChange={() => onScope('selected')} />
                 <div>
                   <b>Selecionados ({selectedCount})</b>
-                  <small>Só os itens marcados nas caixas da lista.</small>
                 </div>
               </label>
             )}
@@ -163,14 +162,12 @@ export function ExportModal({
               <input type="radio" name="export-scope" checked={scope === 'filtered'} onChange={() => onScope('filtered')} />
               <div>
                 <b>Itens filtrados ({filteredCount})</b>
-                <small>Resultado atual da busca e dos filtros.</small>
               </div>
             </label>
             <label className={'radio-card compact' + (scope === 'all' ? ' selected' : '')}>
               <input type="radio" name="export-scope" checked={scope === 'all'} onChange={() => onScope('all')} />
               <div>
                 <b>Toda a biblioteca ({allCount})</b>
-                <small>Todos os itens salvos, sem filtro.</small>
               </div>
             </label>
           </div>
@@ -182,7 +179,6 @@ export function ExportModal({
                 <input type="radio" name="export-format" checked={format === f} onChange={() => onFormat(f)} />
                 <div>
                   <b>{EXPORT_LABELS[f]}</b>
-                  <small>{desc}</small>
                 </div>
               </label>
             ))}

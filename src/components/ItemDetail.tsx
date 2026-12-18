@@ -35,14 +35,11 @@ const READING_OPTIONS: Array<[ReadingStatus, string]> = [
   ['read', 'Lido'],
 ];
 
-type DetailTab = 'ficha' | 'fichamento' | 'bibliometria' | 'anexos' | 'metadados';
+type DetailTab = 'ficha' | 'notas';
 
 const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
   { id: 'ficha', label: 'Ficha' },
-  { id: 'fichamento', label: 'Fichamento' },
-  { id: 'bibliometria', label: 'Bibliometria' },
-  { id: 'anexos', label: 'Anexos' },
-  { id: 'metadados', label: 'Metadados' },
+  { id: 'notas', label: 'Notas' },
 ];
 
 function authorsToText(authors: Item['authors']): string {
@@ -84,7 +81,122 @@ function sourceLabel(src: Item['abstractSource']): string {
   if (src === 'crossref') return 'via Crossref';
   if (src === 'europepmc') return 'via Europe PMC (PubMed)';
   if (src === 'import') return 'importado';
+  if (src === 'pdf') return 'lido do PDF';
   return 'editado manualmente';
+}
+
+interface TagFieldProps {
+  values: string[];
+  onChange: (next: string[]) => void;
+  field: string;
+  label: string;
+  icon: string;
+  display?: (v: string) => string;
+  onToggleFilter?: (field: string, value: string) => void;
+  isFilterActive?: (field: string, value: string) => boolean;
+  editable?: boolean;
+}
+
+function RefList({
+  refs,
+  pages,
+  onChange,
+  onLocate,
+}: {
+  refs: string[];
+  pages?: number[];
+  onChange: (refs: string[], pages: number[]) => void;
+  onLocate: (index: number) => void;
+}) {
+  const [edit, setEdit] = useState<number | null>(null);
+  const [txt, setTxt] = useState('');
+  const pg = (i: number) => pages?.[i] || 0;
+  const commitEdit = () => {
+    if (edit == null) return;
+    const v = txt.replace(/\s+/g, ' ').trim();
+    if (v && v !== refs[edit]) onChange(refs.map((r, i) => (i === edit ? v : r)), refs.map((_, i) => pg(i)));
+    setEdit(null);
+  };
+  return (
+    <ol className="refs">
+      {refs.map((r, i) => (
+        <li key={i} className={'refrow' + (pg(i) ? ' has-page' : '')}>
+          {edit === i ? (
+            <textarea
+              className="ref-edit"
+              autoFocus
+              value={txt}
+              rows={3}
+              onChange={(e) => setTxt(e.target.value)}
+              onBlur={commitEdit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); }
+                if (e.key === 'Escape') setEdit(null);
+              }}
+            />
+          ) : (
+            <>
+              <button type="button" className="ref-text" onClick={() => pg(i) && onLocate(i)} title={pg(i) ? `Ver na página ${pg(i)}` : undefined}>
+                {r}
+              </button>
+              {pg(i) > 0 && <span className="ref-pg">p.{pg(i)}</span>}
+              <span className="ref-acts">
+                <button type="button" aria-label="Corrigir" title="Corrigir" onClick={() => { setTxt(r); setEdit(i); }}><Icon name="edit" size={13} /></button>
+                <button type="button" aria-label="Remover" title="Remover" onClick={() => onChange(refs.filter((_, k) => k !== i), refs.map((_, k) => pg(k)).filter((_, k) => k !== i))}><Icon name="x" size={13} /></button>
+              </span>
+            </>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function TagField({ values, onChange, field, label, icon, display, onToggleFilter, isFilterActive, editable = true }: TagFieldProps) {
+  const [text, setText] = useState('');
+  const commit = () => {
+    const parts = text.split(/[;\n]+/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length) onChange(uniqueStrings([...values, ...parts]));
+    setText('');
+  };
+  return (
+    <div className="tagfield">
+      <span className="tagfield-label" title={label}><Icon name={icon as any} size={14} /></span>
+      <div className="tagfield-chips">
+        {values.map((v) => {
+          const on = isFilterActive?.(field, v);
+          return (
+            <span className={'tchip' + (on ? ' on' : '')} key={v}>
+              <button type="button" className="tchip-label" title={on ? 'Remover filtro' : 'Filtrar a biblioteca'} onClick={() => onToggleFilter?.(field, v)}>
+                {display ? display(v) : v}
+              </button>
+              {editable && (
+                <button type="button" className="tchip-x" aria-label="Remover" onClick={() => onChange(values.filter((x) => x !== v))}>
+                  <Icon name="x" size={11} />
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {editable && (
+          <input
+            className="tagfield-input"
+            value={text}
+            placeholder="+"
+            aria-label={label}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ';') {
+                e.preventDefault();
+                commit();
+              } else if (e.key === 'Backspace' && !text && values.length) onChange(values.slice(0, -1));
+            }}
+            onBlur={commit}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface ItemDetailProps {
@@ -97,8 +209,11 @@ interface ItemDetailProps {
   onEnrich: (item: Item) => Promise<void>;
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
-  onOpenAttachment: (item: Item, attachment: Attachment, page?: number) => void;
+  onOpenAttachment: (item: Item, attachment: Attachment, page?: number, find?: string) => void;
   onOpenAddPdf: () => void;
+  onToggleFilter?: (field: string, value: string) => void;
+  onResolveMatch?: (item: Item, accept: boolean) => void;
+  isFilterActive?: (field: string, value: string) => boolean;
   onBack?: () => void;
   folders?: string[];
   onToast?: (kind: 'success' | 'error' | 'info', text: string) => void;
@@ -119,6 +234,9 @@ export function ItemDetail({
   onRemoveAttachment,
   onOpenAttachment,
   onOpenAddPdf,
+  onToggleFilter,
+  isFilterActive,
+  onResolveMatch,
   onBack,
   folders = [],
   onToast,
@@ -130,6 +248,7 @@ export function ItemDetail({
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
   const [kwText, setKwText] = useState('');
+  const [revealed, setRevealed] = useState<string[]>([]);
   const [tagsText, setTagsText] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -181,7 +300,7 @@ export function ItemDetail({
       <aside className="detail empty-detail">
         <div className="empty-detail-inner">
           <div className="empty-mark"><Icon name="book" size={20} /></div>
-          <p>Selecione um item para ver fichamento, métricas e anexos.</p>
+          
         </div>
       </aside>
     );
@@ -255,6 +374,12 @@ export function ItemDetail({
   const year = draft.year;
   const perYear =
     typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
+  const show = (name: string, v: unknown) => Boolean(v) || revealed.includes(name);
+  const FIELD_ICONS: Array<[string, unknown]> = [
+    ['Ano', draft.year], ['DOI', draft.doi], ['Periódico / fonte', draft.source], ['Volume', draft.volume], ['Número', draft.issue],
+    ['Páginas', draft.pages], ['Idioma', draft.language], ['URL', draft.url], ['Editora', draft.publisher], ['ISSN / ISBN', draft.issn || draft.isbn], ['Resumo', draft.abstract],
+  ];
+  const missingFields = FIELD_ICONS.filter(([n, v]) => !show(n, v)).map(([n]) => n);
   const references = draft.references ?? [];
   const refsShown = showAllRefs ? references : references.slice(0, 25);
   const displayTitle = draft.title || 'Sem título';
@@ -310,19 +435,6 @@ export function ItemDetail({
       <div className="detail-top">
         <header className="d-head">
           <div className="d-kicker">
-            <select
-              className="d-type"
-              value={draft.itemType}
-              onChange={(e) => patch({ itemType: e.target.value as ItemType })}
-              aria-label="Tipo do item"
-            >
-              {ITEM_TYPES.map((t) => (
-                <option key={t} value={t}>{itemTypeLabel(t)}</option>
-              ))}
-            </select>
-            {!enriched && (
-              <span className="d-pending" title="Sem metadados enriquecidos"><i className="dot ochre" /> Pendente</span>
-            )}
             <button
               type="button"
               className={'d-star star-btn' + (isImportant ? ' on' : '')}
@@ -333,40 +445,26 @@ export function ItemDetail({
             >
               <Icon name="star" size={14} />
             </button>
-            <div className="read-seg" role="group" aria-label="Status de leitura">
-              {READING_OPTIONS.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={((draft.readingStatus ?? 'toRead') === value ? 'on ' : '') + 'rs-' + value}
-                  aria-pressed={(draft.readingStatus ?? 'toRead') === value}
-                  onClick={() => patch({ readingStatus: value })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="d-nav" role="group" aria-label="Navegar entre itens">
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={onPrev}
-                disabled={!hasPrev}
-                title="Item anterior (Alt+←)"
-                aria-label="Item anterior"
-              >
-                <Icon name="chevronLeft" size={15} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={onNext}
-                disabled={!hasNext}
-                title="Próximo item (Alt+→)"
-                aria-label="Próximo item"
-              >
-                <Icon name="chevronRight" size={15} />
-              </button>
+            <div className="d-copy-row">
+              <details className="more-menu copy-menu" ref={copyMenuRef}>
+                <summary className="icon-btn" title="Copiar referência, BibTeX, chave ou DOI">
+                  <Icon name="copy" size={13} /> <Icon name="chevron" size={11} />
+                </summary>
+                <div className="more-pop">
+                  <button type="button" onClick={() => void copyItem('abnt')}>
+                    <Icon name="quote" size={13} /> Citação ABNT
+                  </button>
+                  <button type="button" onClick={() => void copyItem('bibtex')}>
+                    <span className="mp-tok">@</span> BibTeX
+                  </button>
+                  <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
+                    <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
+                  </button>
+                  <button type="button" onClick={() => void copyItem('doi')} disabled={!draft.doi}>
+                    <span className="mp-tok">doi</span> {draft.doi ? 'Copiar DOI' : 'Sem DOI'}
+                  </button>
+                </div>
+              </details>
             </div>
           </div>
 
@@ -407,109 +505,162 @@ export function ItemDetail({
 
         </header>
 
-        <div className="d-tabs" role="tablist" aria-label="Seções do item">
-          {DETAIL_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              id={`dtab-${t.id}`}
-              aria-selected={tab === t.id}
-              aria-controls={`dpane-${t.id}`}
-              className={'d-tab' + (tab === t.id ? ' active' : '')}
-              onClick={() => {
-                setTab(t.id);
-                scrollRef.current?.scrollTo({ top: 0 });
-                revealTop();
-              }}
-            >
-              {t.label}
-              {t.id === 'fichamento' && annotations.length > 0 && <em>{annotations.length}</em>}
-              {t.id === 'anexos' && draft.attachments.length > 0 && <em>{draft.attachments.length}</em>}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="detail-scroll" ref={scrollRef}>
-        {tab === 'ficha' && (
-          <div className="d-pane" role="tabpanel" id="dpane-ficha" aria-labelledby="dtab-ficha">
-            <div className="metrics" role="group" aria-label="Métricas">
-              <div className="metric">
-                <b>{draft.citedByCount != null ? draft.citedByCount.toLocaleString('pt-BR') : '—'}</b>
-                <span>citações</span>
+        {item.pendingMatch && (
+          <div className="match-bar">
+            <Icon name="alert" size={15} />
+            <span className="match-title" title={item.pendingMatch.title}>{item.pendingMatch.title}</span>
+            <button type="button" className="match-btn ok" title="É a mesma obra: usar os dados do registro" aria-label="É a mesma obra" onClick={() => onResolveMatch?.(item, true)}><Icon name="check" size={15} /></button>
+            <button type="button" className="match-btn" title="Não é: manter os dados do PDF" aria-label="Não é a mesma obra" onClick={() => onResolveMatch?.(item, false)}><Icon name="x" size={15} /></button>
+          </div>
+        )}
+        {(
+          <details className="d-fold d-info" open>
+            <summary><Icon name="list" size={14} /> Informações</summary>
+            <select
+              className="d-type"
+              value={draft.itemType}
+              onChange={(e) => patch({ itemType: e.target.value as ItemType })}
+              aria-label="Tipo do item"
+            >
+              {ITEM_TYPES.map((t) => (
+                <option key={t} value={t}>{itemTypeLabel(t)}</option>
+              ))}
+            </select>
+          <div className="d-pane" role="tabpanel" id="dpane-metadados" aria-labelledby="dtab-metadados">
+            <div className="form-grid">
+              <div className="span2 tf-row">
+                <TagField
+                  field="autor"
+                  label="Autores"
+                  icon="users"
+                  values={authorsText.split('\n').map((x) => x.trim()).filter(Boolean)}
+                  onChange={(v) => { setAuthorsText(v.join('\n')); setDirty(true); }}
+                  onToggleFilter={onToggleFilter}
+                  isFilterActive={isFilterActive}
+                />
               </div>
-              <div className="metric">
-                <b>{draft.referenceCount != null ? draft.referenceCount.toLocaleString('pt-BR') : references.length ? references.length : '—'}</b>
-                <span>referências</span>
+              <label hidden={!show("Ano", draft.year)}>
+                <span>Ano</span>
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  value={draft.year ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    patch({ year: v ? Number(v) : null });
+                  }}
+                />
+              </label>
+              <label hidden={!show("DOI", draft.doi)}>
+                <span>DOI</span>
+                <input className="input mono" value={draft.doi ?? ''} onChange={(e) => patch({ doi: e.target.value })} />
+              </label>
+              <label className="span2" hidden={!show("Periódico / fonte", draft.source)}>
+                <span>Periódico / fonte</span>
+                <input className="input" value={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
+              </label>
+              <label hidden={!show("Volume", draft.volume)}>
+                <span>Volume</span>
+                <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
+              </label>
+              <label hidden={!show("Número", draft.issue)}>
+                <span>Número</span>
+                <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
+              </label>
+              <label hidden={!show("Páginas", draft.pages)}>
+                <span>Páginas</span>
+                <input className="input" value={draft.pages ?? ''} onChange={(e) => patch({ pages: e.target.value })} />
+              </label>
+              <label hidden={!show("Idioma", draft.language)}>
+                <span>Idioma</span>
+                <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
+              </label>
+              <label className="span2" hidden={!show("URL", draft.url)}>
+                <span>URL</span>
+                <input className="input" value={draft.url ?? ''} onChange={(e) => patch({ url: e.target.value })} />
+              </label>
+              <label hidden={!show("Editora", draft.publisher)}>
+                <span>Editora</span>
+                <input className="input" value={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
+              </label>
+              <label hidden={!show("ISSN / ISBN", (draft.issn || draft.isbn))}>
+                <span>ISSN / ISBN</span>
+                <input className="input" value={draft.issn || draft.isbn || ''} onChange={(e) => patch({ issn: e.target.value })} />
+              </label>
+              <label className="span2" hidden={!show("Resumo", draft.abstract)}>
+                <span>
+                  Resumo {draft.abstractSource && <em>{sourceLabel(draft.abstractSource)}</em>}
+                </span>
+                <textarea
+                  className="input textarea"
+                  rows={5}
+                  value={draft.abstract ?? ''}
+                  
+                  onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
+                />
+              </label>
+              <div className="span2 tf-row">
+                <TagField
+                  field="kw"
+                  label="Palavras-chave"
+                  icon="tag"
+                  values={textToKeywords(kwText)}
+                  onChange={(v) => { setKwText(keywordsToText(v)); setDirty(true); }}
+                  onToggleFilter={onToggleFilter}
+                  isFilterActive={isFilterActive}
+                />
               </div>
-              <div className="metric">
-                <b>{perYear != null ? perYear.toLocaleString('pt-BR') : '—'}</b>
-                <span>citações/ano</span>
-              </div>
-              <div className="metric">
-                <b>{draft.openAccess ? (draft.openAccess.isOa ? (draft.openAccess.status ? draft.openAccess.status.toUpperCase() : 'Sim') : 'Não') : '—'}</b>
-                <span>acesso aberto</span>
-              </div>
-            </div>
-
-            {(draft.openAccess?.pdfUrl || draft.openAccess?.url || draft.doi) && (
-              <div className="d-links">
-                {draft.openAccess?.pdfUrl && (
-                  <a href={draft.openAccess.pdfUrl} target="_blank" rel="noreferrer">
-                    PDF em acesso aberto <Icon name="external" size={11} />
-                  </a>
-                )}
-                {draft.openAccess?.url && (
-                  <a href={draft.openAccess.url} target="_blank" rel="noreferrer">
-                    Página OA <Icon name="external" size={11} />
-                  </a>
-                )}
-                {draft.doi && (
-                  <a href={`https://doi.org/${draft.doi}`} target="_blank" rel="noreferrer">
-                    DOI <Icon name="external" size={11} />
-                  </a>
-                )}
-              </div>
-            )}
-
-            <div className="d-copy-row">
-              <details className="more-menu copy-menu" ref={copyMenuRef}>
-                <summary className="btn sm" title="Copiar referência, BibTeX, chave ou DOI">
-                  <Icon name="copy" size={13} /> Copiar citação <Icon name="chevron" size={11} />
-                </summary>
-                <div className="more-pop">
-                  <button type="button" onClick={() => void copyItem('abnt')}>
-                    <Icon name="quote" size={13} /> Citação ABNT
-                  </button>
-                  <button type="button" onClick={() => void copyItem('bibtex')}>
-                    <span className="mp-tok">@</span> BibTeX
-                  </button>
-                  <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
-                    <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
-                  </button>
-                  <button type="button" onClick={() => void copyItem('doi')} disabled={!draft.doi}>
-                    <span className="mp-tok">doi</span> {draft.doi ? 'Copiar DOI' : 'Sem DOI'}
-                  </button>
+              {(draft.institutions?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="ies"
+                    label="IES"
+                    icon="building"
+                    values={draft.institutions ?? []}
+                    onChange={(v) => patch({ institutions: v })}
+                    onToggleFilter={onToggleFilter}
+                    isFilterActive={isFilterActive}
+                  />
                 </div>
-              </details>
-              <span className="d-copy-hint">ABNT, BibTeX, chave ou DOI</span>
-            </div>
-
-            <section className="d-card">
-              <h4 className="d-card-title">
-                Resumo{draft.abstractSource ? <em> · {sourceLabel(draft.abstractSource)}</em> : null}
-              </h4>
-              {draft.abstract ? (
-                <p className="d-abstract-text">{draft.abstract}</p>
-              ) : (
-                <p className="hint">Sem resumo. Preencha na aba Metadados.</p>
               )}
-            </section>
+              {(draft.countries?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="pais"
+                    label="País"
+                    icon="globe"
+                    values={draft.countries ?? []}
+                    display={(c) => countryName(c) || c}
+                    onChange={(v) => patch({ countries: v })}
+                    onToggleFilter={onToggleFilter}
+                    isFilterActive={isFilterActive}
+                  />
+                </div>
+              )}
+              {missingFields.length > 0 && (
+                <div className="span2 add-fields">
+                  {missingFields.map((n) => (
+                    <button type="button" key={n} className="add-field" onClick={() => setRevealed((r) => [...r, n])}>
+                      <Icon name="plus" size={11} /> {n}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          </details>
+        )}
+        {(
+          <div className="d-pane" role="tabpanel" id="dpane-ficha" aria-labelledby="dtab-ficha">
 
-            <section className="d-card">
+
+            <details className="d-fold" open={tags.length > 0}>
+              <summary><Icon name="tag" size={14} /> Tags</summary>
+              <div className="d-fold-body">
               <div className="tag-edit">
-                <span className="mini-label">Tags</span>
                 <div className="tag-chips">
                   {tags.map((t) => (
                     <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
@@ -547,138 +698,41 @@ export function ItemDetail({
                 </div>
               </div>
 
-              <div className="tag-edit">
-                <span className="mini-label">Pastas <em>projeto ou capítulo</em></span>
-                <div className="tag-chips">
-                  {uniqueStrings([...(draft.collections ?? []), ...folders.filter((f) => (draft.collections ?? []).includes(f))]).map((f) => (
-                    <span className="tag-chip folder" key={f}>
-                      <Icon name="folder" size={11} /> {f}
-                      <button
-                        type="button"
-                        aria-label={`Remover da pasta ${f}`}
-                        onClick={() => patch({ collections: (draft.collections ?? []).filter((x) => x !== f) })}
-                      >
-                        <Icon name="x" size={10} />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    className="tag-input folder-input"
-                    list="lsd-folders"
-                    placeholder="+ pasta"
-                    aria-label="Adicionar a uma pasta"
-                    value={folderInput}
-                    onChange={(e) => setFolderInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
-                        e.preventDefault();
-                        addFolder(folderInput);
-                        setFolderInput('');
-                      }
-                    }}
-                    onBlur={() => {
-                      if (folderInput.trim()) {
-                        addFolder(folderInput);
-                        setFolderInput('');
-                      }
-                    }}
-                  />
-                  <datalist id="lsd-folders">
-                    {folders.map((f) => (
-                      <option key={f} value={f} />
-                    ))}
-                  </datalist>
-                </div>
               </div>
-            </section>
+            </details>
           </div>
         )}
 
-        {tab === 'fichamento' && (
-          <div className="d-pane" role="tabpanel" id="dpane-fichamento" aria-labelledby="dtab-fichamento">
-            <section className="d-card">
-              <h4 className="d-card-title">Leitura estruturada</h4>
-              <div className="review-grid">
-                {(
-                  [
-                    ['question', 'Pergunta', 'Pergunta, objetivo, contexto…'],
-                    ['method', 'Método', 'Desenho, amostra, dados…'],
-                    ['findings', 'Resultados', 'Achados principais…'],
-                    ['limitations', 'Limitações', 'Lacunas e críticas…'],
-                  ] as Array<['question' | 'method' | 'findings' | 'limitations', string, string]>
-                ).map(([key, label, ph]) => (
-                  <label key={key}>
-                    <span>{label}</span>
-                    <textarea
-                      className="input textarea"
-                      rows={2}
-                      placeholder={ph}
-                      value={draft.review?.[key] ?? ''}
-                      onChange={(e) => patch({ review: { ...(draft.review ?? {}), [key]: e.target.value } })}
-                    />
-                  </label>
-                ))}
-              </div>
-            </section>
+        {(
+          <div className="d-pane" role="tabpanel" id="dpane-notas" aria-labelledby="dtab-notas">
 
-            <section className="d-card">
-              <h4 className="d-card-title">Notas livres</h4>
+            <details className="d-fold" open={Boolean(draft.notes?.trim())}>
+              <summary><Icon name="paste" size={14} /> Notas</summary>
               <textarea
                 className="input textarea"
                 rows={4}
-                placeholder="Anotações gerais…"
                 value={draft.notes ?? ''}
                 onChange={(e) => patch({ notes: e.target.value })}
-                aria-label="Notas livres"
+                aria-label="Notas"
               />
-            </section>
-
-            <section className="d-card">
-              <h4 className="d-card-title">Trechos do PDF <em>{annotations.length}</em></h4>
-              {annotations.length === 0 ? (
-                <p className="hint">Marque trechos no PDF para vê-los aqui.</p>
-              ) : (
-                <div className="excerpts">
-                  {annotations.map((a) => {
-                    const att = draft.attachments.find((x) => x.id === a.attachmentId);
-                    return (
-                      <button
-                        key={a.id}
-                        type="button"
-                        className={'excerpt sw-' + a.color}
-                        onClick={() => att && onOpenAttachment(item, att, a.page)}
-                        title={`Abrir PDF na página ${a.page}`}
-                      >
-                        <span className="excerpt-page">p. {a.page}</span>
-                        <span className="excerpt-text">“{a.text}”</span>
-                        {a.note && <span className="excerpt-note">{a.note}</span>}
-                        {a.tag && <span className={'excerpt-tag tag-c' + tagColorIndex(a.tag)}>{a.tag}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            </details>
           </div>
         )}
 
-        {tab === 'bibliometria' && (
+        {(enriched || references.length > 0) && (
+          <details className="d-fold" open={!enriched}>
+            <summary><Icon name="list" size={14} /> Referências <em className="count">{references.length}</em></summary>
           <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
-            <div className="sec-meta">
-              {enriched ? (
-                <>
-                  Atualizado em {new Date(item.enrichedAt as string).toLocaleDateString('pt-BR')}
-                  {item.enrichmentSources?.length
-                    ? ` via ${item.enrichmentSources
-                        .map((s) => (s === 'openalex' ? 'OpenAlex' : s === 'crossref' ? 'Crossref' : s === 'europepmc' ? 'Europe PMC' : s))
-                        .join(' + ')}`
-                    : ''}
-                </>
-              ) : (
-                <span>Sem dados do Crossref/Europe PMC/OpenAlex</span>
-              )}
-              <button type="button" className="link-btn" onClick={handleEnrich} disabled={busy || enriching || saving}>
-                <Icon name={enriched ? 'refresh' : 'sparkles'} size={13} /> {enriching ? 'Atualizando…' : enriched ? 'Atualizar' : 'Buscar metadados'}
+            <div className="sec-meta icon-only">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={handleEnrich}
+                disabled={busy || enriching || saving}
+                title={enriched ? `Atualizar metadados (última vez em ${new Date(item.enrichedAt as string).toLocaleDateString('pt-BR')})` : 'Buscar metadados'}
+                aria-label="Buscar metadados"
+              >
+                <Icon name="refresh" size={15} />
               </button>
             </div>
 
@@ -736,46 +790,37 @@ export function ItemDetail({
                   </details>
                 )}
               </section>
-            ) : (
-              <p className="hint">Sem classificação temática. Use “Buscar metadados” para completar.</p>
-            )}
+            ) : null}
 
             <section className="d-card d-stack">
-              <h4 className="d-card-title">Referências citadas <em>{references.length}</em></h4>
               {references.length ? (
                 <>
-                  <ol className="ref-list numbered">
-                    {refsShown.map((r, i) => (
-                      <li key={i}>{r}</li>
-                    ))}
-                  </ol>
-                  {references.length > 25 && (
-                    <button type="button" className="link-btn" onClick={() => setShowAllRefs((v) => !v)}>
-                      {showAllRefs ? 'Mostrar menos' : `Mostrar mais (${references.length - 25})`}
-                    </button>
-                  )}
+                  <RefList
+                    refs={references}
+                    pages={draft.refPages}
+                    onChange={(refs, pages) => patch({ references: refs, refPages: pages })}
+                    onLocate={(i) => {
+                      const att = draft.attachments[0];
+                      if (att) onOpenAttachment(item, att, draft.refPages?.[i] || undefined, references[i]);
+                    }}
+                  />
                 </>
-              ) : (
-                <p className="hint">Nenhuma referência disponível.</p>
-              )}
+              ) : null}
               {draft.referencedWorks?.length > 0 && (
                 <details className="sub-det subtle">
                   <summary>Detalhes técnicos</summary>
-                  <p className="hint">IDs OpenAlex das obras referenciadas: {draft.referencedWorks.length}.</p>
+                  
                 </details>
               )}
             </section>
           </div>
+          </details>
         )}
 
-        {tab === 'anexos' && (
+        {draft.attachments.length > 0 && (
+          <details className="d-fold" open>
+            <summary><Icon name="file" size={14} /> PDFs{draft.attachments.length > 0 ? ` (${draft.attachments.length})` : ''}</summary>
           <div className="d-pane" role="tabpanel" id="dpane-anexos" aria-labelledby="dtab-anexos">
-            <div className="d-pane-head">
-              <h4 className="d-card-title">PDFs anexados <em>{draft.attachments.length}</em></h4>
-              <button type="button" className="btn sm" onClick={onOpenAddPdf}>
-                <Icon name="plus" size={13} /> Enviar PDF
-              </button>
-            </div>
             {draft.attachments.length === 0 ? (
               <div className="att-empty">
                 <span>Nenhum PDF anexado.</span>
@@ -820,107 +865,10 @@ export function ItemDetail({
                 })}
               </div>
             )}
-            {mode === 'demo' && draft.attachments.length > 0 && (
-              <p className="hint">No modo local os PDFs ficam neste navegador.</p>
-            )}
-          </div>
+                      </div>
+          </details>
         )}
 
-        {tab === 'metadados' && (
-          <div className="d-pane" role="tabpanel" id="dpane-metadados" aria-labelledby="dtab-metadados">
-            <div className="form-grid">
-              <label className="span2">
-                <span>Autores <em>um por linha</em></span>
-                <textarea
-                  className="input textarea sm"
-                  rows={Math.min(6, Math.max(2, authorsText.split('\n').length))}
-                  value={authorsText}
-                  onChange={(e) => {
-                    setAuthorsText(e.target.value);
-                    setDirty(true);
-                  }}
-                />
-              </label>
-              <label>
-                <span>Ano</span>
-                <input
-                  className="input"
-                  inputMode="numeric"
-                  value={draft.year ?? ''}
-                  onChange={(e) => {
-                    const v = e.target.value.replace(/\D/g, '').slice(0, 4);
-                    patch({ year: v ? Number(v) : null });
-                  }}
-                />
-              </label>
-              <label>
-                <span>DOI</span>
-                <input className="input mono" value={draft.doi ?? ''} placeholder="10.xxxx/..." onChange={(e) => patch({ doi: e.target.value })} />
-              </label>
-              <label className="span2">
-                <span>Periódico / fonte</span>
-                <input className="input" value={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
-              </label>
-              <label>
-                <span>Volume</span>
-                <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
-              </label>
-              <label>
-                <span>Número</span>
-                <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
-              </label>
-              <label>
-                <span>Páginas</span>
-                <input className="input" value={draft.pages ?? ''} placeholder="123-145" onChange={(e) => patch({ pages: e.target.value })} />
-              </label>
-              <label>
-                <span>Idioma</span>
-                <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
-              </label>
-              <label className="span2">
-                <span>URL</span>
-                <input className="input" value={draft.url ?? ''} placeholder="https://..." onChange={(e) => patch({ url: e.target.value })} />
-              </label>
-              <label>
-                <span>Editora</span>
-                <input className="input" value={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
-              </label>
-              <label>
-                <span>ISSN / ISBN</span>
-                <input className="input" value={draft.issn || draft.isbn || ''} onChange={(e) => patch({ issn: e.target.value })} />
-              </label>
-              <label className="span2">
-                <span>
-                  Resumo {draft.abstractSource && <em>{sourceLabel(draft.abstractSource)}</em>}
-                </span>
-                <textarea
-                  className="input textarea"
-                  rows={5}
-                  value={draft.abstract ?? ''}
-                  placeholder="Sem resumo na Crossref/Europe PMC."
-                  onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
-                />
-              </label>
-              <label className="span2">
-                <span>Palavras-chave do autor <em>separadas por ;</em></span>
-                <input
-                  className="input"
-                  value={kwText}
-                  placeholder="bibliometria; ciência aberta"
-                  onChange={(e) => {
-                    setKwText(e.target.value);
-                    setDirty(true);
-                  }}
-                />
-              </label>
-            </div>
-            <div className="meta-danger">
-              <button type="button" className="btn danger-ghost sm" onClick={() => onDelete(item)} disabled={busy || enriching}>
-                <Icon name="trash" size={13} /> Excluir item…
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="d-foot">

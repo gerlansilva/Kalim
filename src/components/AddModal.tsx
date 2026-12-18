@@ -11,6 +11,7 @@ type Tab = 'doi' | 'title' | 'pdf' | 'import';
 interface AddModalProps {
   settings: Settings;
   mode: 'demo' | 'github';
+  initialTab?: Tab;
   onClose: () => void;
   onAddDois: (input: string) => Promise<void>;
   onAddSearchResult: (r: SearchResult) => Promise<void>;
@@ -18,8 +19,8 @@ interface AddModalProps {
   onImportItems: (items: Item[]) => Promise<void>;
 }
 
-export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult, onAddPdfs, onImportItems }: AddModalProps) {
-  const [tab, setTab] = useState<Tab>('doi');
+export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDois, onAddSearchResult, onAddPdfs, onImportItems }: AddModalProps) {
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [doiText, setDoiText] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
@@ -48,7 +49,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
     try {
       const found = await searchWorks(query, { mailto: settings.mailto, refLimit: settings.refLimit }, 7);
       setResults(found);
-      if (!found.length) setSearchError('Nenhum resultado encontrado. Tente outro título ou use o DOI.');
+      if (!found.length) setSearchError('Nenhum resultado. Tente outro termo ou o DOI.');
     } catch (e) {
       setSearchError(e instanceof Error ? e.message : 'Falha na busca.');
     } finally {
@@ -109,7 +110,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
         <div className="modal-head">
           <div>
             <h2>Adicionar à biblioteca</h2>
-            <p className="modal-sub">Salvo em <code>library.json</code> e <code>attachments/</code> no repositório GitHub.</p>
+            <p className="modal-sub">DOI, título, PDF ou arquivo do Zotero.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
@@ -143,14 +144,11 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
               value={doiText}
               onChange={(e) => setDoiText(e.target.value)}
             />
-            <p className="hint">
-              Um por linha (aceita URL do doi.org). O app busca os metadados no <b>Crossref</b> e no <b>OpenAlex</b>:
-              resumo, palavras-chave indexadas, áreas, vínculos, acesso aberto, citações e as referências citadas que o Zotero não exporta.
-            </p>
+            <p className="hint">Um por linha. Aceita URL doi.org. Metadados via Crossref, Europe PMC e OpenAlex.</p>
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
               <button className="btn primary" onClick={handleDoi} disabled={!doiText.trim() || submitting}>
-                {submitting ? 'Adicionando…' : 'Adicionar e enriquecer'}
+                {submitting ? 'Adicionando…' : 'Adicionar'}
               </button>
             </div>
           </div>
@@ -173,7 +171,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
                 {searching ? 'Buscando…' : 'Buscar'}
               </button>
             </div>
-            <p className="hint">Busca no OpenAlex (com fallback no Crossref). Ao adicionar, o item já entra enriquecido.</p>
+            
             {searchError && <div className="alert">{searchError}</div>}
             {results && results.length > 0 && (
               <div className="result-list">
@@ -218,8 +216,8 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
               tabIndex={0}
             >
               <Icon name="file" size={26} />
-              <b>Arraste PDFs aqui ou clique para escolher</b>
-              <span>Enviado para <code>attachments/</code> no repositório. O app extrai o DOI das duas primeiras páginas e enriquece o item.</span>
+              <b>Arraste PDFs ou clique para escolher</b>
+              <span>O DOI é lido automaticamente; o item é enriquecido.</span>
             </div>
             <input
               ref={pdfInput}
@@ -232,11 +230,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
                 e.target.value = '';
               }}
             />
-            {mode === 'demo' && (
-              <p className="hint">
-                <b>Modo local:</b> o PDF fica só neste navegador (IndexedDB). Conecte o GitHub para enviá-lo ao repositório.
-              </p>
-            )}
+            {mode === 'demo' && <p className="hint">No modo local, o PDF fica neste navegador.</p>}
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
             </div>
@@ -245,14 +239,11 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
 
         {tab === 'import' && (
           <div className="modal-body">
-            <p className="hint">
-              Exporte do Zotero em <b>Arquivo → Exportar biblioteca</b> escolhendo <b>BibTeX</b>, <b>RIS</b> ou <b>CSL JSON</b> e
-              importe aqui. Itens duplicados (mesmo DOI ou título/ano) são ignorados. Depois use “Enriquecer pendentes” para preencher o que falta.
-            </p>
+            <p className="hint">Exporte do Zotero em BibTeX, RIS ou CSL JSON. Duplicados são ignorados.</p>
             <div className="dropzone sm" onClick={() => importInput.current?.click()} role="button" tabIndex={0}>
               <Icon name="folder" size={22} />
               <b>Escolher arquivo .bib, .ris ou .json</b>
-              <span>Exportações do Zotero, Mendeley, Litmaps e similares.</span>
+              <span>Zotero, Mendeley, Litmaps.</span>
             </div>
             <input
               ref={importInput}
@@ -292,7 +283,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
               <button className="btn primary" onClick={confirmImport} disabled={!importPreview || !importPreview.items.length || !!importPreview.error || submitting}>
-                {submitting ? 'Importando…' : 'Importar para a biblioteca'}
+                {submitting ? 'Importando…' : 'Importar'}
               </button>
             </div>
           </div>

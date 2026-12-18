@@ -63,7 +63,7 @@ function loadSettings(): Settings {
   return defaults;
 }
 
-type Filter = 'all' | 'pending' | 'enriched' | 'pdf' | 'oa';
+type Filter = 'all' | 'toRead' | 'reading' | 'read' | 'pending' | 'pdf' | 'oa';
 type SortKey = 'added' | 'year' | 'citations' | 'title';
 type CommitResult = 'ok' | 'skipped' | 'conflict' | 'error';
 
@@ -75,8 +75,10 @@ interface Toast {
 
 const FILTER_LABELS: Record<Filter, string> = {
   all: 'Todos os itens',
-  pending: 'Pendentes de enriquecimento',
-  enriched: 'Enriquecidos',
+  toRead: 'A ler',
+  reading: 'Lendo',
+  read: 'Lido',
+  pending: 'Pendentes',
   pdf: 'Com PDF',
   oa: 'Acesso aberto',
 };
@@ -103,6 +105,9 @@ export default function App() {
   const busyRef = useRef(false);
 
   const [modal, setModal] = useState<'add' | 'export' | 'settings' | null>(null);
+  const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
+  const [stateOpen, setStateOpen] = useState(false);
+  const [folder, setFolder] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
   const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
@@ -717,8 +722,12 @@ export default function App() {
     const q = query.trim().toLowerCase();
     const normQ = q ? normalizeTitle(query) : '';
     const list = library.items.filter((it) => {
+      if (folder && !(it.collections ?? []).includes(folder)) return false;
+      const rs = it.readingStatus ?? 'toRead';
+      if (filter === 'toRead' && rs !== 'toRead') return false;
+      if (filter === 'reading' && rs !== 'reading') return false;
+      if (filter === 'read' && rs !== 'read') return false;
       if (filter === 'pending' && it.enrichedAt) return false;
-      if (filter === 'enriched' && !it.enrichedAt) return false;
       if (filter === 'pdf' && !it.attachments.length) return false;
       if (filter === 'oa' && !it.openAccess?.isOa) return false;
       if (!q) return true;
@@ -734,6 +743,9 @@ export default function App() {
         ...it.tags,
         ...it.subjects,
         ...it.topics,
+        it.notes ?? '',
+        ...(it.collections ?? []),
+        ...Object.values(it.review ?? {}).map((v) => v ?? ''),
       ]
         .join(' ')
         .toLowerCase();
@@ -756,23 +768,31 @@ export default function App() {
         sorted.sort((a, b) => (b.created || '').localeCompare(a.created || ''));
     }
     return sorted;
-  }, [library, query, filter, sort]);
+  }, [library, query, filter, sort, folder]);
 
   const counts = useMemo(() => {
     const items = library.items;
     return {
       all: items.length,
+      toRead: items.filter((it) => (it.readingStatus ?? 'toRead') === 'toRead').length,
+      reading: items.filter((it) => it.readingStatus === 'reading').length,
+      read: items.filter((it) => it.readingStatus === 'read').length,
       pending: items.filter((it) => !it.enrichedAt).length,
-      enriched: items.filter((it) => Boolean(it.enrichedAt)).length,
       pdf: items.filter((it) => it.attachments.length > 0).length,
       oa: items.filter((it) => it.openAccess?.isOa).length,
     };
   }, [library]);
 
+  const folders = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of library.items) for (const c of it.collections ?? []) if (c.trim()) set.add(c.trim());
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [library]);
+
   const topTags = useMemo(() => {
     const map = new Map<string, number>();
     for (const it of library.items) for (const t of it.tags ?? []) map.set(t, (map.get(t) ?? 0) + 1);
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
   }, [library]);
 
   const selectedItem = useMemo(
@@ -795,6 +815,11 @@ export default function App() {
     setModal(null);
     toast('success', `${items.length} item(ns) exportado(s) em ${EXPORT_LABELS[exportFormat]}.`);
   }, [exportFormat, exportScope, filteredItems, toast]);
+
+  const openAdd = useCallback((tab: 'doi' | 'title' | 'pdf' | 'import' = 'doi') => {
+    setAddTab(tab);
+    setModal('add');
+  }, []);
 
   const openExport = useCallback(() => {
     setExportScope(filteredItems.length === libraryRef.current.items.length ? 'all' : 'filtered');
@@ -827,23 +852,30 @@ export default function App() {
 
   /* --------------------------------- render --------------------------------- */
 
+  const filterIcon = (id: Filter) => {
+    if (id === 'all') return <Icon name="book" size={15} />;
+    if (id === 'pdf') return <Icon name="file" size={15} />;
+    if (id === 'oa') return <Icon name="external" size={15} />;
+    if (id === 'pending') return <Icon name="sparkles" size={15} />;
+    return <span className={'rstat ' + id} />;
+  };
+  const readingFilters: Filter[] = ['toRead', 'reading', 'read'];
+  const otherFilters: Filter[] = ['pdf', 'oa', 'pending'];
+
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <div className="logo">L</div>
-          <div className="brand-text">
-            <b>LitSpace Drive</b>
-            <span>biblioteca acadêmica no GitHub</span>
-          </div>
+          <span className="brand-mark">L</span>
+          <b className="brand-name">LitSpace</b>
         </div>
 
         <div className="global-search">
-          <Icon name="search" size={16} />
+          <Icon name="search" size={15} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar por título, autor, DOI, palavra-chave, tag…"
+            placeholder="Buscar título, autor, DOI, palavra-chave, tag…"
             aria-label="Buscar na biblioteca"
           />
           {query && (
@@ -855,110 +887,139 @@ export default function App() {
 
         <div className="topbar-right">
           {saving && <span className="saving-pill">Salvando…</span>}
-          {mode === 'github' ? (
-            <a className="datachip" href={repoUrl} target="_blank" rel="noreferrer" title="Abrir repositório no GitHub">
-              <i className="ok" /> GitHub <small>· {settings.githubOwner}/{settings.githubRepo}</small>
-              <Icon name="external" size={12} />
-            </a>
-          ) : (
-            <>
-              <span className="datachip demo"><i className="amber" /> Modo local <small>· demonstração</small></span>
-              <button className="btn primary sm" onClick={connectGitHub} disabled={connecting || !!busy}>
-                <Icon name="git" size={15} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
-              </button>
-            </>
-          )}
-          <button className="icon-btn lg" onClick={() => setModal('settings')} title="Configurações" aria-label="Configurações">
-            <Icon name="settings" size={18} />
+          <div className="state-wrap">
+            <button
+              type="button"
+              className={'tb-mode ' + (mode === 'github' ? 'ok' : 'local')}
+              onClick={() => setStateOpen((v) => !v)}
+              aria-expanded={stateOpen}
+              aria-haspopup="menu"
+            >
+              <i className={'dot ' + (mode === 'github' ? 'green' : 'ochre')} />
+              {mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Local'}
+              <Icon name="chevron" size={12} />
+            </button>
+            {stateOpen && (
+              <>
+                <div className="pop-backdrop" onClick={() => setStateOpen(false)} />
+                <div className="state-menu" role="menu">
+                  {mode === 'github' ? (
+                    <>
+                      <div className="sm-head"><i className="dot green" /> Conectado ao GitHub</div>
+                      <a href={repoUrl} target="_blank" rel="noreferrer" role="menuitem" onClick={() => setStateOpen(false)}>
+                        Abrir repositório <Icon name="external" size={12} />
+                      </a>
+                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); void reloadFromGitHub(); }} disabled={!!busy || saving}>
+                        <Icon name="refresh" size={13} /> Recarregar
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setModal('settings'); }}>
+                        <Icon name="settings" size={13} /> Configurações
+                      </button>
+                      <button type="button" role="menuitem" className="danger" onClick={() => { setStateOpen(false); void disconnectGitHub(); }}>
+                        Desconectar
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div className="sm-head">Dados só neste navegador.</div>
+                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); void connectGitHub(); }} disabled={connecting || !!busy}>
+                        <Icon name="git" size={13} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setModal('settings'); }}>
+                        <Icon name="settings" size={13} /> Configurações
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          <button type="button" className="btn primary" onClick={() => openAdd('doi')} disabled={!ready || !!busy}>
+            <Icon name="plus" size={15} /> Adicionar
           </button>
         </div>
       </header>
 
-      {mode === 'demo' && (
-        <div className="demo-banner">
-          <Icon name="info" size={15} />
-          <span>
-            Você está no <b>modo local</b>: os dados ficam apenas neste navegador, para testar o fluxo. Clique em{' '}
-            <b>Conectar GitHub</b> para guardar <code>library.json</code> e <code>attachments/</code> em um repositório seu
-            (configure token, repositório e branch em Configurações).
-          </span>
-        </div>
-      )}
-
-      <main className="workspace">
+      <main className={'workspace' + (selectedId ? ' has-detail' : '')}>
         <aside className="sidebar">
-          <div className="side-section">
-            <h3>Biblioteca</h3>
+          <div className="side-group">
+            <h3>Leitura</h3>
             <nav className="side-nav">
-              {(
-                [
-                  ['all', 'Todos os itens', 'book'],
-                  ['pending', 'Pendentes', 'sparkles'],
-                  ['enriched', 'Enriquecidos', 'check'],
-                  ['pdf', 'Com PDF', 'file'],
-                  ['oa', 'Acesso aberto', 'external'],
-                ] as Array<[Filter, string, 'book' | 'sparkles' | 'check' | 'file' | 'external']>
-              ).map(([id, label, icon]) => (
-                <button key={id} className={'side-item' + (filter === id ? ' active' : '')} onClick={() => setFilter(id)}>
-                  <Icon name={icon} size={15} />
-                  <span>{label}</span>
+              {(['all', ...readingFilters] as Filter[]).map((id) => (
+                <button key={id} type="button" className={'side-item' + (filter === id ? ' active' : '')} onClick={() => setFilter(id)}>
+                  {filterIcon(id)}
+                  <span>{id === 'all' ? 'Todos' : FILTER_LABELS[id]}</span>
                   <em>{counts[id]}</em>
                 </button>
               ))}
             </nav>
           </div>
 
+          <div className="side-group">
+            <h3>Filtros</h3>
+            <nav className="side-nav">
+              {otherFilters.map((id) => (
+                <button key={id} type="button" className={'side-item' + (filter === id ? ' active' : '')} onClick={() => setFilter(id)}>
+                  {filterIcon(id)}
+                  <span>{FILTER_LABELS[id]}</span>
+                  <em>{counts[id]}</em>
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          {folders.length > 0 && (
+            <div className="side-group">
+              <h3>Pastas</h3>
+              <div className="tag-list">
+                {folders.map((f) => {
+                  const n = library.items.filter((it) => (it.collections ?? []).includes(f)).length;
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      className={'tag-row' + (folder === f ? ' on' : '')}
+                      onClick={() => setFolder(folder === f ? null : f)}
+                      title={`Pasta “${f}”`}
+                    >
+                      <span><Icon name="folder" size={12} /> {f}</span>
+                      <em>{n}</em>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {topTags.length > 0 && (
-            <div className="side-section">
+            <div className="side-group">
               <h3>Tags</h3>
-              <div className="chips">
+              <div className="tag-list">
                 {topTags.map(([tag, n]) => (
                   <button
                     key={tag}
-                    className={'chip clickable' + (query === tag ? ' on' : '')}
+                    type="button"
+                    className={'tag-row' + (query === tag ? ' on' : '')}
                     onClick={() => setQuery(query === tag ? '' : tag)}
                     title={`Filtrar por “${tag}”`}
                   >
-                    {tag} <em>{n}</em>
+                    <span>#{tag}</span>
+                    <em>{n}</em>
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="side-section">
-            <h3>O que é enriquecido</h3>
-            <ul className="enrich-list">
-              <li>Referências citadas <em>References</em></li>
-              <li>Contagem de citações <em>Cited by</em></li>
-              <li>Palavras-chave (Crossref, Europe PMC)</li>
-              <li>Resumo e áreas (Crossref, Europe PMC)</li>
-              <li>Referências citadas e citações</li>
-              <li>Vínculos, instituições e países</li>
-              <li>Acesso aberto e links de PDF</li>
-            </ul>
-            <p className="side-note">
-              Sem campos gerados por IA. Exporta no formato que o LitSpace/SpaceCite lê.
-            </p>
-          </div>
-
-          <div className="side-drive-card">
-            <div className="side-drive-head">
-              <Icon name={mode === 'github' ? 'git' : 'folder'} size={15} />
-              <b>{mode === 'github' ? 'Repositório no GitHub' : 'Armazenamento local'}</b>
-            </div>
+          <div className="side-foot">
             {mode === 'github' ? (
-              <>
-                <a href={repoUrl} target="_blank" rel="noreferrer" className="side-drive-link">
-                  {settings.githubOwner}/{settings.githubRepo}
-                  {settings.githubPath.trim() ? `/${settings.githubPath.trim().replace(/^\/+|\/+$/g, '')}` : ''}/ <Icon name="external" size={12} />
-                </a>
-                <small>library.json · revisão {library.revision} · {library.items.length} itens · cada salvamento vira um commit</small>
-              </>
+              <a href={repoUrl} target="_blank" rel="noreferrer" className="side-repo" title="Abrir repositório no GitHub">
+                <Icon name="git" size={13} /> {settings.githubOwner}/{settings.githubRepo}
+              </a>
             ) : (
               <>
-                <small>Dados neste navegador (localStorage). Nada é enviado ao GitHub enquanto não conectar.</small>
-                <button className="btn sm block" onClick={connectGitHub} disabled={connecting || !!busy} style={{ marginTop: 8 }}>
+                <span>Local · só neste navegador</span>
+                <button type="button" className="link-btn" onClick={() => void connectGitHub()} disabled={connecting || !!busy}>
                   {connecting ? 'Conectando…' : 'Conectar GitHub'}
                 </button>
               </>
@@ -967,62 +1028,99 @@ export default function App() {
         </aside>
 
         <section className="center">
-          <div className="list-toolbar">
-            <div className="list-heading">
-              <b>{FILTER_LABELS[filter]}</b>
-              <span>{filteredItems.length} de {library.items.length}</span>
+          <div className="center-head">
+            <div className="view-title">
+              <b>{folder ?? FILTER_LABELS[filter]}</b>
+              <span>{filteredItems.length}{folder ? ` · ${FILTER_LABELS[filter]}` : ''}</span>
             </div>
-            <div className="toolbar-actions">
-              <button className="btn primary" onClick={() => setModal('add')} disabled={!ready || !!busy}>
-                <Icon name="plus" size={15} /> Adicionar
+            <div className="head-actions">
+              <button type="button" className="btn sm" onClick={openExport} disabled={!ready || library.items.length === 0} title="Exportar para LitSpace, SpaceCite ou Zotero">
+                <Icon name="download" size={14} /> Exportar
               </button>
-              <button className="btn" onClick={enrichPending} disabled={!ready || !!busy || counts.pending === 0} title="Buscar metadados no Crossref, Europe PMC e OpenAlex para itens ainda não enriquecidos">
-                <Icon name="sparkles" size={15} /> Enriquecer pendentes{counts.pending ? ` (${counts.pending})` : ''}
-              </button>
-              <button className="btn" onClick={openExport} disabled={!ready || library.items.length === 0} title="Exportar para LitSpace, SpaceCite ou Zotero">
-                <Icon name="download" size={15} /> Exportar
-              </button>
+              <details className="more-menu">
+                <summary className="icon-btn" aria-label="Mais ações" title="Mais ações">⋯</summary>
+                <div className="more-pop">
+                  <button
+                    type="button"
+                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void enrichPending(); }}
+                    disabled={!ready || !!busy || counts.pending === 0}
+                  >
+                    <Icon name="sparkles" size={13} /> Atualizar pendentes{counts.pending ? ` (${counts.pending})` : ''}
+                  </button>
+                  {mode === 'github' && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void reloadFromGitHub(); }}
+                      disabled={!!busy || saving}
+                    >
+                      <Icon name="refresh" size={13} /> Recarregar do GitHub
+                    </button>
+                  )}
+                </div>
+              </details>
             </div>
           </div>
 
-          <div className="list-subbar">
-            <span className="list-hint">
-              {query ? <>Busca: <b>{query}</b></> : 'Clique em um item para ver e editar os metadados completos.'}
-            </span>
-            <div className="list-controls">
-              {mode === 'github' && (
-                <button className="link-btn" onClick={() => void reloadFromGitHub()} disabled={!!busy || saving} title="Recarregar library.json do GitHub">
-                  <Icon name="refresh" size={14} /> Recarregar
+          <div className="center-sub">
+            <div className="active-filters">
+              {folder && (
+                <button type="button" className="fchip" onClick={() => setFolder(null)}>
+                  Pasta: {folder} <Icon name="x" size={11} />
                 </button>
               )}
-              <label className="sort-label">
-                Ordenar
-                <select className="select sm" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                  <option value="added">Mais recentes</option>
-                  <option value="year">Ano (decrescente)</option>
-                  <option value="citations">Mais citados</option>
-                  <option value="title">Título (A–Z)</option>
-                </select>
-              </label>
+              {query && (
+                <button type="button" className="fchip" onClick={() => setQuery('')}>
+                  “{query}” <Icon name="x" size={11} />
+                </button>
+              )}
+              {filter !== 'all' && (
+                <button type="button" className="fchip" onClick={() => setFilter('all')}>
+                  {FILTER_LABELS[filter]} <Icon name="x" size={11} />
+                </button>
+              )}
+              {(query || filter !== 'all' || folder) && (
+                <button type="button" className="link-btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); }}>Limpar</button>
+              )}
             </div>
+            <select
+              className="mob-filter"
+              aria-label="Filtrar"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as Filter)}
+            >
+              <option value="all">Todos</option>
+              <option value="toRead">A ler</option>
+              <option value="reading">Lendo</option>
+              <option value="read">Lido</option>
+              <option value="pdf">Com PDF</option>
+              <option value="oa">Acesso aberto</option>
+              <option value="pending">Pendentes</option>
+            </select>
+            <label className="sortbox">
+              Ordenar
+              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                <option value="added">Mais recentes</option>
+                <option value="year">Ano</option>
+                <option value="citations">Mais citados</option>
+                <option value="title">Título (A–Z)</option>
+              </select>
+            </label>
           </div>
 
           <div className="item-list" role="list">
             {!ready && <div className="list-empty">Carregando biblioteca…</div>}
             {ready && filteredItems.length === 0 && (
               <div className="list-empty">
-                <div className="empty-icon"><Icon name="book" size={24} /></div>
                 {library.items.length === 0 ? (
                   <>
                     <h3>Sua biblioteca está vazia</h3>
-                    <p>Adicione por DOI, busque por título, envie PDFs ou importe uma exportação do Zotero.</p>
-                    <button className="btn primary" onClick={() => setModal('add')}><Icon name="plus" size={15} /> Adicionar referência</button>
+                    <p>Adicione por DOI, título, PDF ou arquivo do Zotero.</p>
+                    <button type="button" className="btn primary" onClick={() => openAdd('doi')}><Icon name="plus" size={15} /> Adicionar referência</button>
                   </>
                 ) : (
                   <>
-                    <h3>Nenhum item encontrado</h3>
-                    <p>Tente limpar a busca ou trocar o filtro.</p>
-                    <button className="btn" onClick={() => { setQuery(''); setFilter('all'); }}>Limpar filtros</button>
+                    <h3>Nenhum resultado{query ? ` para “${query}”` : ''}</h3>
+                    <button type="button" className="btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); }}>Limpar busca e filtros</button>
                   </>
                 )}
               </div>
@@ -1030,11 +1128,15 @@ export default function App() {
             {filteredItems.map((it) => {
               const selected = it.id === selectedId;
               const meta = [formatAuthorsShort(it.authors, 3), it.year ? String(it.year) : '', it.source || ''].filter(Boolean).join(' · ');
+              const rs = it.readingStatus ?? 'toRead';
+              const hasNotes = Boolean(it.notes?.trim()) || Object.values(it.review ?? {}).some((v) => Boolean(v && String(v).trim()));
+              const annCount = it.annotations?.length ?? 0;
               return (
                 <div
                   key={it.id}
                   role="listitem"
                   tabIndex={0}
+                  aria-current={selected ? 'true' : undefined}
                   className={'item-row' + (selected ? ' selected' : '')}
                   onClick={() => setSelectedId(it.id)}
                   onKeyDown={(e) => {
@@ -1044,49 +1146,30 @@ export default function App() {
                     }
                   }}
                 >
+                  <span className={'rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} />
                   <div className="item-main">
-                    <div className="item-title">{it.title || <span className="missing">(sem título — re-enriqueça pelo DOI {it.doi})</span>}</div>
-                    <div className="item-meta">
-                      {meta || 'Sem autores/ano/periódico'}
-                      {it.doi ? <span className="item-doi"> · {it.doi}</span> : null}
-                    </div>
-                    <div className="item-badges">
-                      <span className="badge subtle">{itemTypeLabel(it.itemType)}</span>
-                      {it.citedByCount != null && <span className="badge" title="Citações (OpenAlex/Crossref)">{it.citedByCount.toLocaleString('pt-BR')} citações</span>}
-                      {it.references?.length > 0 && <span className="badge" title="Referências citadas disponíveis para exportação">{it.references.length} refs.</span>}
-                      {it.openAccess?.isOa && <span className="badge green">OA</span>}
-                      {it.attachments.length > 0 && (
-                        <span className="badge" title={it.attachments.map((a) => a.name).join(', ')}>
-                          <Icon name="file" size={11} /> {it.attachments.length}
-                        </span>
-                      )}
-                      {it.tags.slice(0, 2).map((t) => (
-                        <span className="badge tag" key={t}>#{t}</span>
-                      ))}
-                    </div>
+                    <div className="item-title">{it.title || <span className="missing">Sem título</span>}</div>
+                    <div className="item-meta">{meta || 'Sem metadados'}</div>
                   </div>
-                  <div className="item-side">
-                    {it.enrichedAt ? (
-                      <span className="enrich-state done" title={`Enriquecido em ${it.enrichedAt}`}><Icon name="check" size={12} /> enriquecido</span>
-                    ) : (
-                      <span className="enrich-state pending" title="Ainda sem metadados enriquecidos"><Icon name="sparkles" size={12} /> pendente</span>
+                  <div className="item-ind">
+                    {!it.enrichedAt && <i className="dot ochre" title="Sem metadados enriquecidos" />}
+                    {(hasNotes || annCount > 0) && (
+                      <span className="ind-note" title={annCount > 0 ? `${annCount} marcação(ões) no PDF` : 'Tem fichamento'}>
+                        <Icon name="check" size={12} />{annCount > 0 ? annCount : ''}
+                      </span>
+                    )}
+                    {it.citedByCount != null && (
+                      <span className="ind-cit" title="Citações (OpenAlex/Crossref)">{it.citedByCount.toLocaleString('pt-BR')} citações</span>
+                    )}
+                    {it.attachments.length > 0 && (
+                      <span className="ind-pdf" title={it.attachments.map((a) => a.name).join(', ')}>
+                        <Icon name="file" size={12} /> {it.attachments.length}
+                      </span>
                     )}
                   </div>
                 </div>
               );
             })}
-          </div>
-
-          <div className="list-footer">
-            <span><b>{filteredItems.length}</b> itens exibidos</span>
-            <span>·</span>
-            <span><b>{counts.enriched}</b> enriquecidos</span>
-            <span>·</span>
-            <span><b>{counts.pdf}</b> com PDF</span>
-            <span className="grow" />
-            <span>
-              Exportação LitSpace usa CSV compatível com Scopus (colunas <code>References</code>, <code>Cited by</code>, <code>Author Keywords</code>, <code>Index Keywords</code>).
-            </span>
           </div>
         </section>
 
@@ -1100,6 +1183,9 @@ export default function App() {
           onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
           onOpenAttachment={openAttachment}
+          onOpenAddPdf={() => openAdd('pdf')}
+          onBack={() => setSelectedId(null)}
+          folders={folders}
         />
       </main>
 
@@ -1107,6 +1193,7 @@ export default function App() {
         <AddModal
           settings={settings}
           mode={mode}
+          initialTab={addTab}
           onClose={() => setModal(null)}
           onAddDois={addByDois}
           onAddSearchResult={addSearchResult}

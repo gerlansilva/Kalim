@@ -65,6 +65,15 @@ export interface Annotation {
   modified?: string;
 }
 
+export type ReadingStatus = 'toRead' | 'reading' | 'read';
+
+export interface ItemReview {
+  question?: string;
+  method?: string;
+  findings?: string;
+  limitations?: string;
+}
+
 export interface Item {
   id: string;
   itemType: ItemType;
@@ -81,16 +90,16 @@ export interface Item {
   issn?: string;
   isbn?: string;
   abstract?: string;
-  /** Origem do resumo: Crossref (editora), importação (Zotero) ou edição manual. Nunca OpenAlex/IA. */
+  /** Origem do resumo: Crossref (editora), Europe PMC (PubMed), importação (Zotero) ou edição manual. Nunca OpenAlex/IA. */
   abstractSource?: 'crossref' | 'europepmc' | 'import' | 'manual';
   language?: string;
 
-  /** Palavras-chave do autor (Zotero/BibTeX/RIS). */
+  /** Palavras-chave do autor (Zotero/BibTeX/RIS/Europe PMC). */
   keywords: string[];
-  /** Termos indexados (OpenAlex keywords + concepts): vão para "Index Keywords". */
+  /** Termos indexados reais (MeSH do Europe PMC/PubMed): vão para "Index Keywords". */
   keywordsPlus: string[];
   concepts: Concept[];
-  /** Categorias/áreas (Crossref subject + campos do OpenAlex). */
+  /** Categorias/áreas (Crossref subject). */
   subjects: string[];
   topics: string[];
 
@@ -110,6 +119,10 @@ export interface Item {
   tags: string[];
   notes?: string;
   collections?: string[];
+  /** Status de leitura para revisão de literatura (ausente = 'toRead'). */
+  readingStatus?: ReadingStatus;
+  /** Fichamento estruturado. */
+  review?: ItemReview;
 
   attachments: Attachment[];
   /** Marcações (destaques e notas) feitas nos PDFs anexados. */

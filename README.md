@@ -19,6 +19,7 @@ Aplicação web estática (React + Vite), sem backend: toda a comunicação com 
   - **CSV (LitSpace / SpaceCite)** — compatível com o parser de CSV da Scopus do SpaceCite, com `Authors`, `Title`, `Year`, `Source title`, `DOI`, `Cited by`, `Abstract`, `Author Keywords`, `Index Keywords`, `Subject area`, `Affiliations`, `References` e colunas extras (`Open Access`, `OpenAlex ID`, `Countries`, `Institutions`, `Tags`, `Notes`);
   - **JSON (LitSpace)** — `litspace-library-v1`;
   - **BibTeX**, **RIS** e **CSL JSON**.
+- **Revisão de literatura e fichamento:** status de leitura (**A ler / Lendo / Lido**), fichamento estruturado (pergunta, método, resultados, limitações), notas livres, tags e **pastas** por projeto/capítulo; trechos marcados no PDF aparecem no fichamento. O visual enxuto é inspirado no Zotero e no Paperpile: barra superior mínima, rail de leitura/filtros/pastas/tags, lista densa de referências e painel de detalhe com métricas, fichamento, bibliometria e anexos.
 - **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
 - **Modo local (demonstração):** sem conectar o GitHub, a biblioteca fica no `localStorage` e os PDFs no IndexedDB (`litspace-drive-demo-files`). “Restaurar exemplos” limpa ambos.
 
@@ -91,7 +92,7 @@ tests/core.test.ts        testes de parsers, exportação, enriquecimento e arma
     └── ...
 ```
 
-`library.json` guarda também o enriquecimento (`enrichedAt`, `enrichmentSources`, `abstractSource`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados). Bibliotecas antigas sem `annotations` são normalizadas ao carregar. O `Attachment` guarda `repoPath` (caminho do PDF no repositório), `fileId` (sha do blob) e `webViewLink`.
+`library.json` guarda também status de leitura (`readingStatus`), fichamento (`review`), pastas (`collections`) e o enriquecimento (`enrichedAt`, `enrichmentSources`, `abstractSource`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados). Bibliotecas antigas sem `annotations` são normalizadas ao carregar. O `Attachment` guarda `repoPath` (caminho do PDF no repositório), `fileId` (sha do blob) e `webViewLink`.
 
 ### Como as referências citadas são obtidas
 

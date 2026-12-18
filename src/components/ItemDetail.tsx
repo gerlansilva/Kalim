@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Attachment, Item, ItemType } from '../types';
+import type { Attachment, Item, ItemType, ReadingStatus } from '../types';
 import {
   cleanText,
   formatAuthorFull,
   formatBytes,
-  formatDateShort,
   itemTypeLabel,
   makeAuthor,
   nowIso,
@@ -23,6 +22,12 @@ const ITEM_TYPES: ItemType[] = [
   'preprint',
   'webpage',
   'other',
+];
+
+const READING_OPTIONS: Array<[ReadingStatus, string]> = [
+  ['toRead', 'A ler'],
+  ['reading', 'Lendo'],
+  ['read', 'Lido'],
 ];
 
 function authorsToText(authors: Item['authors']): string {
@@ -54,6 +59,19 @@ function textToKeywords(text: string): string[] {
   return uniqueStrings(text.split(/[;\n]+/).map((s) => s.trim()).filter(Boolean));
 }
 
+function savedTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function sourceLabel(src: Item['abstractSource']): string {
+  if (src === 'crossref') return 'via Crossref';
+  if (src === 'europepmc') return 'via Europe PMC (PubMed)';
+  if (src === 'import') return 'importado';
+  return 'editado manualmente';
+}
+
 interface ItemDetailProps {
   item: Item | null;
   /** Muda quando a biblioteca é recarregada do GitHub: descarta rascunho local e usa o item remoto. */
@@ -65,9 +83,25 @@ interface ItemDetailProps {
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
   onOpenAttachment: (item: Item, attachment: Attachment) => void;
+  onOpenAddPdf: () => void;
+  onBack?: () => void;
+  folders?: string[];
 }
 
-export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onDelete, onRemoveAttachment, onOpenAttachment }: ItemDetailProps) {
+export function ItemDetail({
+  item,
+  resetToken,
+  mode,
+  busy,
+  onSave,
+  onEnrich,
+  onDelete,
+  onRemoveAttachment,
+  onOpenAttachment,
+  onOpenAddPdf,
+  onBack,
+  folders = [],
+}: ItemDetailProps) {
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
   const [kwText, setKwText] = useState('');
@@ -75,6 +109,8 @@ export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onD
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [showAllRefs, setShowAllRefs] = useState(false);
+  const [folderInput, setFolderInput] = useState('');
   const draftRef = useRef<Item | null>(draft);
   draftRef.current = draft;
   const dirtyRef = useRef(dirty);
@@ -85,8 +121,7 @@ export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onD
     const externalReset = resetRef.current !== resetToken;
     resetRef.current = resetToken;
     const current = draftRef.current;
-    // Se o usuário tem edições não salvas e o item só mudou por causa de marcações
-    // salvas no leitor de PDF, preserva o rascunho e sincroniza apenas as marcações.
+    // Marcações salvas no leitor de PDF não descartam um rascunho em edição.
     // Um recarregamento explícito do GitHub (resetToken) descarta o rascunho.
     if (!externalReset && item && current && current.id === item.id && dirtyRef.current) {
       setDraft((d) => (d ? { ...d, annotations: item.annotations ?? [] } : d));
@@ -98,16 +133,15 @@ export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onD
     setKwText(item ? keywordsToText(item.keywords) : '');
     setTagsText(item ? keywordsToText(item.tags) : '');
     setDirty(false);
+    setShowAllRefs(false);
   }, [item?.id, item?.modified, resetToken]);
 
   if (!item || !draft) {
     return (
       <aside className="detail empty-detail">
         <div className="empty-detail-inner">
-          <div className="empty-icon"><Icon name="book" size={26} /></div>
-          <h3>Selecione um item</h3>
-          <p>À direita aparecem os metadados completos, os campos que o Zotero não exporta (referências citadas, citações, palavras-chave indexadas, áreas, vínculos e acesso aberto) e os anexos no GitHub.</p>
-          <p className="hint">Use <b>Adicionar</b> para incluir por DOI, título, PDF ou importar uma exportação do Zotero.</p>
+          <div className="empty-mark"><Icon name="book" size={20} /></div>
+          <p>Selecione um item para ver fichamento, métricas e anexos.</p>
         </div>
       </aside>
     );
@@ -170,14 +204,39 @@ export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onD
   const enriched = Boolean(item.enrichedAt);
   const concepts = draft.concepts ?? [];
   const keywordsPlus = draft.keywordsPlus ?? [];
+  const annotations = (draft.annotations ?? []).slice().sort((a, b) => a.page - b.page || a.created.localeCompare(b.created));
+  const tags = textToKeywords(tagsText);
+  const year = draft.year;
+  const perYear =
+    typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
+  const references = draft.references ?? [];
+  const refsShown = showAllRefs ? references : references.slice(0, 25);
+  const displayTitle = draft.title || 'Sem título';
+
+  function addTag(raw: string) {
+    const clean = raw.trim().replace(/^#/, '');
+    if (!clean) return;
+    const next = uniqueStrings([...textToKeywords(tagsText), clean]);
+    setTagsText(keywordsToText(next));
+    setDirty(true);
+  }
+
+  function addFolder(raw: string) {
+    const clean = raw.trim();
+    if (!clean) return;
+    patch({ collections: uniqueStrings([...(draft?.collections ?? []), clean]) });
+  }
 
   return (
-    <aside className="detail">
+    <aside className="detail" aria-label="Detalhe do item">
+      <button type="button" className="d-back" onClick={onBack}>
+        <Icon name="chevron" size={14} style={{ transform: 'rotate(90deg)' }} /> Biblioteca
+      </button>
       <div className="detail-scroll">
-        <div className="detail-head">
-          <div className="detail-type-row">
+        <header className="d-head">
+          <div className="d-kicker">
             <select
-              className="select sm"
+              className="d-type"
               value={draft.itemType}
               onChange={(e) => patch({ itemType: e.target.value as ItemType })}
               aria-label="Tipo do item"
@@ -186,302 +245,505 @@ export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onD
                 <option key={t} value={t}>{itemTypeLabel(t)}</option>
               ))}
             </select>
-            <span className={'badge ' + (enriched ? 'green' : 'amber')}>{enriched ? 'Enriquecido' : 'Pendente'}</span>
-            <span className="detail-id" title={item.id}>#{item.id.slice(0, 6)}</span>
+            {!enriched && (
+              <span className="d-pending" title="Sem metadados enriquecidos"><i className="dot ochre" /> Pendente</span>
+            )}
+            <div className="read-seg" role="group" aria-label="Status de leitura">
+              {READING_OPTIONS.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={((draft.readingStatus ?? 'toRead') === value ? 'on ' : '') + 'rs-' + value}
+                  aria-pressed={(draft.readingStatus ?? 'toRead') === value}
+                  onClick={() => patch({ readingStatus: value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+
           <textarea
-            className="detail-title-input"
-            rows={3}
+            className="d-title"
+            rows={Math.min(4, Math.max(1, Math.ceil(displayTitle.length / 34)))}
             value={draft.title}
             placeholder="Título do trabalho"
             onChange={(e) => patch({ title: e.target.value })}
             aria-label="Título"
           />
-        </div>
-
-        <section className="d-section">
-          <h4>Metadados bibliográficos</h4>
-          <div className="form-grid">
-            <label className="span2">
-              <span>Autores <em>um por linha — “Sobrenome, Nome”</em></span>
-              <textarea
-                className="input textarea sm"
-                rows={Math.min(6, Math.max(2, authorsText.split('\n').length))}
-                value={authorsText}
-                onChange={(e) => {
-                  setAuthorsText(e.target.value);
-                  setDirty(true);
-                }}
-              />
-            </label>
-            <label>
-              <span>Ano</span>
-              <input
-                className="input"
-                inputMode="numeric"
-                value={draft.year ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/\D/g, '').slice(0, 4);
-                  patch({ year: v ? Number(v) : null });
-                }}
-              />
-            </label>
-            <label>
-              <span>DOI</span>
-              <input className="input mono" value={draft.doi ?? ''} placeholder="10.xxxx/..." onChange={(e) => patch({ doi: e.target.value })} />
-            </label>
-            <label className="span2">
-              <span>Periódico / fonte</span>
-              <input className="input" value={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
-            </label>
-            <label>
-              <span>Volume</span>
-              <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
-            </label>
-            <label>
-              <span>Número</span>
-              <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
-            </label>
-            <label>
-              <span>Páginas</span>
-              <input className="input" value={draft.pages ?? ''} placeholder="123-145" onChange={(e) => patch({ pages: e.target.value })} />
-            </label>
-            <label>
-              <span>Idioma</span>
-              <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
-            </label>
-            <label className="span2">
-              <span>URL</span>
-              <input className="input" value={draft.url ?? ''} placeholder="https://..." onChange={(e) => patch({ url: e.target.value })} />
-            </label>
-            <label>
-              <span>Editora</span>
-              <input className="input" value={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
-            </label>
-            <label>
-              <span>ISSN / ISBN</span>
-              <input
-                className="input"
-                value={draft.issn || draft.isbn || ''}
-                onChange={(e) => patch({ issn: e.target.value })}
-              />
-            </label>
-            <label className="span2">
-              <span>
-                Resumo
-                {draft.abstractSource && (
-                  <em>
-                    {draft.abstractSource === 'crossref'
-                      ? 'via Crossref'
-                      : draft.abstractSource === 'europepmc'
-                        ? 'via Europe PMC (PubMed)'
-                        : draft.abstractSource === 'import'
-                          ? 'importado'
-                          : 'editado manualmente'}
-                  </em>
-                )}
+          <div className="d-byline">
+            {draft.authors.length > 0 && <span>{draft.authors.slice(0, 6).map((a) => formatAuthorFull(a)).join('; ')}</span>}
+            {draft.authors.length > 6 && <span> +{draft.authors.length - 6}</span>}
+            {(year || draft.source) && (
+              <span className="d-source">
+                {year ? ` ${year}` : ''}
+                {year && draft.source ? ' · ' : ' '}
+                {draft.source ? <i>{draft.source}</i> : null}
               </span>
-              <textarea className="input textarea" rows={5} value={draft.abstract ?? ''} onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })} />
-            </label>
-            <label className="span2">
-              <span>Palavras-chave do autor <em>separadas por ;</em></span>
-              <input className="input" value={kwText} placeholder="bibliometria; ciência aberta" onChange={(e) => { setKwText(e.target.value); setDirty(true); }} />
-            </label>
-            <label className="span2">
-              <span>Tags pessoais <em>separadas por ;</em></span>
-              <input className="input" value={tagsText} placeholder="para ler; capítulo 2" onChange={(e) => { setTagsText(e.target.value); setDirty(true); }} />
-            </label>
-            <label className="span2">
-              <span>Notas</span>
-              <textarea className="input textarea" rows={3} value={draft.notes ?? ''} onChange={(e) => patch({ notes: e.target.value })} />
-            </label>
+            )}
           </div>
-        </section>
 
-        <section className="d-section">
-          <div className="section-head">
-            <h4>Metadados enriquecidos</h4>
-            <button className="btn primary sm" onClick={handleEnrich} disabled={busy || enriching || saving} title="Buscar no Crossref, Europe PMC e OpenAlex">
-              <Icon name="sparkles" size={14} /> {enriching ? 'Enriquecendo…' : enriched ? 'Re-enriquecer' : 'Enriquecer'}
-            </button>
-          </div>
-          {enriched ? (
-            <p className="enrich-meta">
-              Atualizado em {formatDateShort(item.enrichedAt)}
-              {item.enrichmentSources?.length ? ` via ${item.enrichmentSources.map((s) => (s === 'openalex' ? 'OpenAlex' : s === 'crossref' ? 'Crossref' : s === 'europepmc' ? 'Europe PMC' : s)).join(' + ')}` : ''}
-            </p>
-          ) : (
-            <p className="hint">
-              O botão busca no Crossref e no Europe PMC (resumo, palavras-chave e áreas, dados reais das editoras/indexadores)
-              e no OpenAlex só campos objetivos: citações, acesso aberto, vínculos e referências. Nada gerado por IA.
-            </p>
-          )}
-
-          <div className="metric-grid">
+          <div className="metrics" role="group" aria-label="Métricas">
             <div className="metric">
-              <span>Citações</span>
-              <b>{item.citedByCount != null ? item.citedByCount.toLocaleString('pt-BR') : '—'}</b>
+              <b>{draft.citedByCount != null ? draft.citedByCount.toLocaleString('pt-BR') : '—'}</b>
+              <span>citações</span>
             </div>
             <div className="metric">
-              <span>Referências</span>
-              <b>{item.referenceCount != null ? item.referenceCount.toLocaleString('pt-BR') : item.references?.length ? item.references.length : '—'}</b>
+              <b>{draft.referenceCount != null ? draft.referenceCount.toLocaleString('pt-BR') : references.length ? references.length : '—'}</b>
+              <span>referências</span>
             </div>
             <div className="metric">
-              <span>Acesso aberto</span>
-              <b>
-                {item.openAccess
-                  ? item.openAccess.isOa
-                    ? (item.openAccess.status ? item.openAccess.status.toUpperCase() : 'Sim')
-                    : 'Não'
-                  : '—'}
-              </b>
+              <b>{perYear != null ? perYear.toLocaleString('pt-BR') : '—'}</b>
+              <span>citações/ano</span>
+            </div>
+            <div className="metric">
+              <b>{draft.openAccess ? (draft.openAccess.isOa ? (draft.openAccess.status ? draft.openAccess.status.toUpperCase() : 'Sim') : 'Não') : '—'}</b>
+              <span>acesso aberto</span>
             </div>
           </div>
 
-          {(item.openAccess?.url || item.openAccess?.pdfUrl) && (
-            <div className="oa-links">
-              {item.openAccess?.pdfUrl && (
-                <a className="chip-link" href={item.openAccess.pdfUrl} target="_blank" rel="noreferrer">
-                  <Icon name="file" size={13} /> PDF em acesso aberto
+          {(draft.openAccess?.pdfUrl || draft.openAccess?.url || draft.doi) && (
+            <div className="d-links">
+              {draft.openAccess?.pdfUrl && (
+                <a href={draft.openAccess.pdfUrl} target="_blank" rel="noreferrer">
+                  PDF em acesso aberto <Icon name="external" size={11} />
                 </a>
               )}
-              {item.openAccess?.url && (
-                <a className="chip-link" href={item.openAccess.url} target="_blank" rel="noreferrer">
-                  <Icon name="external" size={13} /> Página OA
+              {draft.openAccess?.url && (
+                <a href={draft.openAccess.url} target="_blank" rel="noreferrer">
+                  Página OA <Icon name="external" size={11} />
+                </a>
+              )}
+              {draft.doi && (
+                <a href={`https://doi.org/${draft.doi}`} target="_blank" rel="noreferrer">
+                  DOI <Icon name="external" size={11} />
                 </a>
               )}
             </div>
           )}
+        </header>
 
-          {keywordsPlus.length > 0 && (
-            <div className="chip-block">
-              <div className="chip-label">Palavras-chave indexadas <em>MeSH / indexadores</em></div>
-              <div className="chips">
-                {keywordsPlus.map((k) => (
-                  <span className="chip" key={k}>{k}</span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {concepts.length > 0 && (
-            <div className="chip-block">
-              <div className="chip-label">Conceitos</div>
-              <div className="chips">
-                {concepts.map((c) => (
-                  <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {(draft.topics?.length ?? 0) > 0 && (
-            <div className="kv-line"><b>Tópicos:</b> {draft.topics!.join('; ')}</div>
-          )}
-          {(draft.subjects?.length ?? 0) > 0 && (
-            <div className="kv-line"><b>Áreas:</b> {draft.subjects!.join('; ')}</div>
-          )}
-          {(draft.countries?.length ?? 0) > 0 && (
-            <div className="kv-line"><b>Países:</b> {draft.countries!.join(', ')}</div>
-          )}
-          {(draft.institutions?.length ?? 0) > 0 && (
-            <div className="kv-line clamp"><b>Instituições:</b> {draft.institutions!.join('; ')}</div>
-          )}
-          {(draft.affiliations?.length ?? 0) > 0 && (
-            <details className="refs">
-              <summary>Vínculos institucionais ({draft.affiliations!.length})</summary>
-              <ul className="ref-list">
-                {draft.affiliations!.map((a, i) => (
-                  <li key={i}>{a}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-
-          <details className="refs" open={false}>
-            <summary>Referências citadas ({draft.references?.length ?? 0})</summary>
-            {draft.references?.length ? (
-              <ol className="ref-list numbered">
-                {draft.references.slice(0, 400).map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ol>
-            ) : (
-              <p className="hint">Nenhuma referência citada disponível. Re-enriqueça o item: o app tenta obter a lista pela Crossref ou resolver as obras referenciadas no OpenAlex.</p>
-            )}
-            {draft.referencedWorks?.length > 0 && (
-              <p className="hint">IDs OpenAlex das obras referenciadas: {draft.referencedWorks.length} (usados para montar a lista quando a Crossref não a fornece).</p>
-            )}
+        {draft.abstract && (
+          <details className="d-abstract">
+            <summary>
+              Resumo{draft.abstractSource ? <em> · {sourceLabel(draft.abstractSource)}</em> : null}
+            </summary>
+            <p>{draft.abstract}</p>
           </details>
-        </section>
+        )}
 
-        <section className="d-section">
-          <div className="section-head">
-            <h4>Anexos <em>{draft.attachments.length}</em></h4>
-          </div>
-          {draft.attachments.length === 0 ? (
-            <p className="hint">Sem PDF anexado. Use “Adicionar → PDF”; depois clique no anexo para ler e marcar.</p>
-          ) : (
-            <div className="att-list">
-              {draft.attachments.map((a) => {
-                const annCount = (draft.annotations ?? []).filter((x) => x.attachmentId === a.id).length;
-                const canOpen = Boolean(a.fileId);
-                return (
-                  <div className="att-row" key={a.id}>
-                    <Icon name="file" size={15} />
-                    {canOpen ? (
-                      <button className="att-name att-open" onClick={() => onOpenAttachment(item, a)} title="Abrir PDF e fazer marcações">
-                        {a.name}
-                      </button>
-                    ) : (
-                      <span className="att-name" title={a.name}>{a.name}</span>
-                    )}
-                    {annCount > 0 && (
-                      <span className="att-ann-count" title={`${annCount} marcação(ões)`}>{annCount}</span>
-                    )}
-                    <span className="att-size">{formatBytes(a.size)}</span>
-                    {canOpen ? (
-                      <button className="icon-btn" onClick={() => onOpenAttachment(item, a)} title="Abrir PDF e fazer marcações" aria-label={`Abrir PDF ${a.name}`}>
-                        <Icon name="book" size={14} />
-                      </button>
-                    ) : (
-                      <span className="att-local" title="PDF sem bytes neste navegador: remova e envie de novo">sem arquivo</span>
-                    )}
-                    {a.webViewLink && (
-                      <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no GitHub">
-                        <Icon name="external" size={14} />
-                      </a>
-                    )}
-                    <button className="icon-btn danger" onClick={() => onRemoveAttachment(item, a)} title="Remover anexo" disabled={saving || enriching}>
-                      <Icon name="trash" size={14} />
-                    </button>
-                  </div>
-                );
-              })}
+        <details className="sec" open>
+          <summary>Fichamento</summary>
+          <div className="sec-body">
+            <div className="review-grid">
+              {(
+                [
+                  ['question', 'Pergunta', 'Pergunta, objetivo, contexto…'],
+                  ['method', 'Método', 'Desenho, amostra, dados…'],
+                  ['findings', 'Resultados', 'Achados principais…'],
+                  ['limitations', 'Limitações', 'Lacunas e críticas…'],
+                ] as Array<['question' | 'method' | 'findings' | 'limitations', string, string]>
+              ).map(([key, label, ph]) => (
+                <label key={key}>
+                  <span>{label}</span>
+                  <textarea
+                    className="input textarea"
+                    rows={2}
+                    placeholder={ph}
+                    value={draft.review?.[key] ?? ''}
+                    onChange={(e) => patch({ review: { ...(draft.review ?? {}), [key]: e.target.value } })}
+                  />
+                </label>
+              ))}
             </div>
-          )}
-          {draft.attachments.length > 0 && (
-            <p className="hint">Clique no PDF para ler e marcar. No modo local ele fica no IndexedDB deste navegador; conectado, em <code>attachments/</code> no GitHub.</p>
-          )}
-        </section>
+
+            {annotations.length > 0 && (
+              <div className="excerpts">
+                <div className="mini-label">Trechos do PDF <em>{annotations.length}</em></div>
+                {annotations.map((a) => {
+                  const att = draft.attachments.find((x) => x.id === a.attachmentId);
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={'excerpt sw-' + a.color}
+                      onClick={() => att && onOpenAttachment(item, att)}
+                      title="Abrir PDF"
+                    >
+                      <span className="excerpt-page">p. {a.page}</span>
+                      <span className="excerpt-text">“{a.text}”</span>
+                      {a.note && <span className="excerpt-note">{a.note}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <label className="fld">
+              <span>Notas livres</span>
+              <textarea
+                className="input textarea"
+                rows={3}
+                placeholder="Anotações gerais…"
+                value={draft.notes ?? ''}
+                onChange={(e) => patch({ notes: e.target.value })}
+              />
+            </label>
+
+            <div className="tag-edit">
+              <span className="mini-label">Tags</span>
+              <div className="tag-chips">
+                {tags.map((t) => (
+                  <span className="tag-chip" key={t}>
+                    #{t}
+                    <button
+                      type="button"
+                      aria-label={`Remover tag ${t}`}
+                      onClick={() => {
+                        setTagsText(keywordsToText(tags.filter((x) => x !== t)));
+                        setDirty(true);
+                      }}
+                    >
+                      <Icon name="x" size={10} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  className="tag-input"
+                  placeholder="+ tag"
+                  aria-label="Adicionar tag"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                      e.preventDefault();
+                      addTag((e.target as HTMLInputElement).value);
+                      (e.target as HTMLInputElement).value = '';
+                    }
+                  }}
+                  onBlur={(e) => {
+                    if (e.target.value.trim()) {
+                      addTag(e.target.value);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="tag-edit">
+              <span className="mini-label">Pastas <em>para organizar por projeto ou capítulo</em></span>
+              <div className="tag-chips">
+                {uniqueStrings([...(draft.collections ?? []), ...folders.filter((f) => (draft.collections ?? []).includes(f))]).map((f) => (
+                  <span className="tag-chip folder" key={f}>
+                    <Icon name="folder" size={11} /> {f}
+                    <button
+                      type="button"
+                      aria-label={`Remover da pasta ${f}`}
+                      onClick={() => patch({ collections: (draft.collections ?? []).filter((x) => x !== f) })}
+                    >
+                      <Icon name="x" size={10} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  className="tag-input folder-input"
+                  list="lsd-folders"
+                  placeholder="+ pasta"
+                  aria-label="Adicionar a uma pasta"
+                  value={folderInput}
+                  onChange={(e) => setFolderInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                      e.preventDefault();
+                      addFolder(folderInput);
+                      setFolderInput('');
+                    }
+                  }}
+                  onBlur={() => {
+                    if (folderInput.trim()) {
+                      addFolder(folderInput);
+                      setFolderInput('');
+                    }
+                  }}
+                />
+                <datalist id="lsd-folders">
+                  {folders.map((f) => (
+                    <option key={f} value={f} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details className="sec" open>
+          <summary>Bibliometria</summary>
+          <div className="sec-body">
+            <div className="sec-meta">
+              {enriched ? (
+                <>
+                  Atualizado em {new Date(item.enrichedAt as string).toLocaleDateString('pt-BR')}
+                  {item.enrichmentSources?.length
+                    ? ` via ${item.enrichmentSources
+                        .map((s) => (s === 'openalex' ? 'OpenAlex' : s === 'crossref' ? 'Crossref' : s === 'europepmc' ? 'Europe PMC' : s))
+                        .join(' + ')}`
+                    : ''}
+                </>
+              ) : (
+                <span>Sem dados do Crossref/Europe PMC/OpenAlex</span>
+              )}
+              <button type="button" className="link-btn" onClick={handleEnrich} disabled={busy || enriching || saving}>
+                <Icon name={enriched ? 'refresh' : 'sparkles'} size={13} /> {enriching ? 'Atualizando…' : enriched ? 'Atualizar' : 'Buscar metadados'}
+              </button>
+            </div>
+
+            {keywordsPlus.length > 0 && (
+              <div className="kv-block">
+                <div className="mini-label">Palavras-chave indexadas <em>MeSH</em></div>
+                <div className="chips">
+                  {keywordsPlus.map((k) => (
+                    <span className="chip" key={k}>{k}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {concepts.length > 0 && (
+              <div className="kv-block">
+                <div className="mini-label">Conceitos</div>
+                <div className="chips">
+                  {concepts.map((c) => (
+                    <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(draft.subjects?.length ?? 0) > 0 && (
+              <div className="kv"><b>Áreas</b><span>{draft.subjects!.join(' · ')}</span></div>
+            )}
+            {(draft.topics?.length ?? 0) > 0 && (
+              <div className="kv"><b>Tópicos</b><span>{draft.topics!.join(' · ')}</span></div>
+            )}
+            {(draft.countries?.length ?? 0) > 0 && (
+              <div className="kv"><b>Países</b><span>{draft.countries!.join(' · ')}</span></div>
+            )}
+            {(draft.institutions?.length ?? 0) > 0 && (
+              <div className="kv"><b>Instituições</b><span>{draft.institutions!.join('; ')}</span></div>
+            )}
+            {(draft.affiliations?.length ?? 0) > 0 && (
+              <details className="sub-det">
+                <summary>Vínculos institucionais ({draft.affiliations!.length})</summary>
+                <ul className="ref-list">
+                  {draft.affiliations!.map((a, i) => (
+                    <li key={i}>{a}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <details className="sub-det">
+              <summary>Referências citadas ({references.length})</summary>
+              {references.length ? (
+                <>
+                  <ol className="ref-list numbered">
+                    {refsShown.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ol>
+                  {references.length > 25 && (
+                    <button type="button" className="link-btn" onClick={() => setShowAllRefs((v) => !v)}>
+                      {showAllRefs ? 'Mostrar menos' : `Mostrar mais (${references.length - 25})`}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <p className="hint">Nenhuma referência disponível.</p>
+              )}
+            </details>
+            {draft.referencedWorks?.length > 0 && (
+              <details className="sub-det subtle">
+                <summary>Detalhes técnicos</summary>
+                <p className="hint">IDs OpenAlex das obras referenciadas: {draft.referencedWorks.length}.</p>
+              </details>
+            )}
+          </div>
+        </details>
+
+        <details className="sec" open>
+          <summary>
+            Anexos <em>{draft.attachments.length}</em>
+            <button
+              type="button"
+              className="link-btn sec-action"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenAddPdf();
+              }}
+            >
+              + PDF
+            </button>
+          </summary>
+          <div className="sec-body">
+            {draft.attachments.length === 0 ? (
+              <div className="att-empty">
+                <span>Nenhum PDF anexado.</span>
+                <button type="button" className="btn sm" onClick={onOpenAddPdf}>Enviar PDF</button>
+              </div>
+            ) : (
+              <div className="att-list">
+                {draft.attachments.map((a) => {
+                  const annCount = (draft.annotations ?? []).filter((x) => x.attachmentId === a.id).length;
+                  const canOpen = Boolean(a.fileId);
+                  return (
+                    <div className="att-row" key={a.id}>
+                      <Icon name="file" size={15} />
+                      {canOpen ? (
+                        <button type="button" className="att-name att-open" onClick={() => onOpenAttachment(item, a)} title="Abrir PDF e fazer marcações">
+                          {a.name}
+                        </button>
+                      ) : (
+                        <span className="att-name" title={a.name}>{a.name}</span>
+                      )}
+                      <span className="att-meta">
+                        {a.size ? formatBytes(a.size) : ''}
+                        {annCount > 0 ? ` · ${annCount} marcação(ões)` : ''}
+                      </span>
+                      {canOpen ? (
+                        <button type="button" className="btn sm" onClick={() => onOpenAttachment(item, a)} aria-label={`Abrir PDF ${a.name}`}>
+                          Abrir PDF
+                        </button>
+                      ) : (
+                        <span className="att-local" title="PDF sem bytes neste navegador: remova e envie de novo">PDF indisponível</span>
+                      )}
+                      {a.webViewLink && (
+                        <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no GitHub" aria-label="Abrir no GitHub">
+                          <Icon name="external" size={14} />
+                        </a>
+                      )}
+                      <button type="button" className="icon-btn danger" onClick={() => onRemoveAttachment(item, a)} title="Remover anexo" aria-label="Remover anexo" disabled={saving || enriching}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {mode === 'demo' && draft.attachments.length > 0 && (
+              <p className="hint">No modo local os PDFs ficam neste navegador.</p>
+            )}
+          </div>
+        </details>
+
+        <details className="sec">
+          <summary>Metadados</summary>
+          <div className="sec-body">
+            <div className="form-grid">
+              <label className="span2">
+                <span>Autores <em>um por linha</em></span>
+                <textarea
+                  className="input textarea sm"
+                  rows={Math.min(6, Math.max(2, authorsText.split('\n').length))}
+                  value={authorsText}
+                  onChange={(e) => {
+                    setAuthorsText(e.target.value);
+                    setDirty(true);
+                  }}
+                />
+              </label>
+              <label>
+                <span>Ano</span>
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  value={draft.year ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    patch({ year: v ? Number(v) : null });
+                  }}
+                />
+              </label>
+              <label>
+                <span>DOI</span>
+                <input className="input mono" value={draft.doi ?? ''} placeholder="10.xxxx/..." onChange={(e) => patch({ doi: e.target.value })} />
+              </label>
+              <label className="span2">
+                <span>Periódico / fonte</span>
+                <input className="input" value={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
+              </label>
+              <label>
+                <span>Volume</span>
+                <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
+              </label>
+              <label>
+                <span>Número</span>
+                <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
+              </label>
+              <label>
+                <span>Páginas</span>
+                <input className="input" value={draft.pages ?? ''} placeholder="123-145" onChange={(e) => patch({ pages: e.target.value })} />
+              </label>
+              <label>
+                <span>Idioma</span>
+                <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
+              </label>
+              <label className="span2">
+                <span>URL</span>
+                <input className="input" value={draft.url ?? ''} placeholder="https://..." onChange={(e) => patch({ url: e.target.value })} />
+              </label>
+              <label>
+                <span>Editora</span>
+                <input className="input" value={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
+              </label>
+              <label>
+                <span>ISSN / ISBN</span>
+                <input className="input" value={draft.issn || draft.isbn || ''} onChange={(e) => patch({ issn: e.target.value })} />
+              </label>
+              <label className="span2">
+                <span>
+                  Resumo {draft.abstractSource && <em>{sourceLabel(draft.abstractSource)}</em>}
+                </span>
+                <textarea
+                  className="input textarea"
+                  rows={5}
+                  value={draft.abstract ?? ''}
+                  placeholder="Sem resumo na Crossref/Europe PMC."
+                  onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
+                />
+              </label>
+              <label className="span2">
+                <span>Palavras-chave do autor <em>separadas por ;</em></span>
+                <input
+                  className="input"
+                  value={kwText}
+                  placeholder="bibliometria; ciência aberta"
+                  onChange={(e) => {
+                    setKwText(e.target.value);
+                    setDirty(true);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="meta-danger">
+              <button type="button" className="btn danger-ghost sm" onClick={() => onDelete(item)} disabled={busy || enriching}>
+                <Icon name="trash" size={13} /> Excluir item…
+              </button>
+            </div>
+          </div>
+        </details>
       </div>
 
-      <div className="detail-footer">
+      <div className="d-foot">
         {dirty ? (
           <div className="save-bar">
-            <span><span className="status-dot amber" /> Alterações não salvas</span>
+            <span><i className="dot ochre" /> Alterações não salvas</span>
             <div>
-              <button className="btn sm" onClick={discard} disabled={saving}>Descartar</button>
-              <button className="btn primary sm" onClick={handleSave} disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</button>
+              <button type="button" className="btn sm" onClick={discard} disabled={saving}>Descartar</button>
+              <button type="button" className="btn primary sm" onClick={handleSave} disabled={saving}>
+                {saving ? 'Salvando…' : 'Salvar'}
+              </button>
             </div>
           </div>
         ) : (
-          <div className="detail-footer-row">
-            <button className="btn danger-ghost sm" onClick={() => onDelete(item)} disabled={busy || enriching}>
-              <Icon name="trash" size={14} /> Excluir item…
-            </button>
-            <span className="saved-note">Salvo {formatDateShort(item.modified)}</span>
-          </div>
+          <span className="saved-note">Salvo às {savedTime(item.modified) || '—'}</span>
         )}
       </div>
     </aside>

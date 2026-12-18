@@ -109,11 +109,11 @@ interface ExportModalProps {
 
 export function ExportModal({ format, onFormat, scope, onScope, filteredCount, allCount, onCancel, onConfirm }: ExportModalProps) {
   const formats: Array<[ExportFormat, string]> = [
-    ['scopus-csv', 'CSV no padrão Scopus com References, Cited by, keywords, abstract e affiliations — lido pelo LitSpace/SpaceCite.'],
-    ['litspace-json', 'JSON completo: referências, conceitos, tópicos, países e links dos PDFs.'],
-    ['bibtex', 'Para reimportar no Zotero/Litmaps, com abstract, keywords e campos extras.'],
-    ['ris', 'Para Zotero, LitSpace e outros gerenciadores.'],
-    ['csl-json', 'Importação direta no Zotero.'],
+    ['scopus-csv', 'Scopus / SpaceCite / LitSpace — com referências e citações'],
+    ['litspace-json', 'LitSpace — biblioteca completa'],
+    ['bibtex', 'Zotero, Litmaps'],
+    ['ris', 'Zotero e similares'],
+    ['csl-json', 'Zotero'],
   ];
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
@@ -121,7 +121,7 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
         <div className="modal-head">
           <div>
             <h2>Exportar biblioteca</h2>
-            <p className="modal-sub">O arquivo é baixado neste navegador. A biblioteca não é alterada.</p>
+            <p className="modal-sub">Baixa só um arquivo; a biblioteca não muda.</p>
           </div>
           <button className="icon-btn" onClick={onCancel} aria-label="Fechar"><Icon name="x" /></button>
         </div>
@@ -132,14 +132,14 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
               <input type="radio" name="export-scope" checked={scope === 'filtered'} onChange={() => onScope('filtered')} />
               <div>
                 <b>Itens filtrados ({filteredCount})</b>
-                <small>Respeita a busca e os filtros ativos.</small>
+                
               </div>
             </label>
             <label className={'radio-card compact' + (scope === 'all' ? ' selected' : '')}>
               <input type="radio" name="export-scope" checked={scope === 'all'} onChange={() => onScope('all')} />
               <div>
                 <b>Toda a biblioteca ({allCount})</b>
-                <small>Todos os itens salvos em library.json.</small>
+                
               </div>
             </label>
           </div>
@@ -160,7 +160,7 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
           <div className="modal-actions">
             <button className="btn" onClick={onCancel}>Cancelar</button>
             <button className="btn primary" onClick={onConfirm} disabled={(scope === 'filtered' ? filteredCount : allCount) === 0}>
-              <Icon name="download" size={15} /> Baixar {scope === 'filtered' ? `${filteredCount} item(ns)` : `tudo (${allCount})`}
+              <Icon name="download" size={15} /> {scope === 'filtered' ? `Baixar (${filteredCount})` : `Baixar tudo (${allCount})`}
             </button>
           </div>
         </div>

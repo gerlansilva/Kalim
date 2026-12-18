@@ -1,7 +1,15 @@
-import { abstractFromInvertedIndex, authorFamily, cleanText, formatAuthorScopus, makeAuthor, normalizeDoi, splitFullName } from './util';
-import type { Author, Concept, OpenAccessInfo } from '../types';
+import { authorFamily, cleanText, formatAuthorScopus, makeAuthor, normalizeDoi, splitFullName } from './util';
+import type { Author, OpenAccessInfo } from '../types';
 
 const BASE = 'https://api.openalex.org';
+
+/**
+ * Campos objetivos do OpenAlex usados pelo app.
+ * De propósito, ficam de fora abstract_inverted_index, keywords, concepts e topics:
+ * esses campos são gerados por modelos (IA) do OpenAlex e não entram na biblioteca.
+ */
+const WORK_SELECT =
+  'id,doi,title,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,referenced_works,referenced_works_count,biblio,is_retracted,language';
 
 function withMailto(url: string, mailto?: string): string {
   if (!mailto) return url;
@@ -18,7 +26,7 @@ function doiPath(doi: string): string {
 export async function openalexWorkByDoi(doi: string, mailto?: string): Promise<any | null> {
   const norm = normalizeDoi(doi);
   if (!norm) return null;
-  const res = await fetch(withMailto(`${BASE}/works/https://doi.org/${doiPath(norm)}`, mailto));
+  const res = await fetch(withMailto(`${BASE}/works/https://doi.org/${doiPath(norm)}?select=${WORK_SELECT}`, mailto));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`OpenAlex respondeu ${res.status}`);
   return res.json();
@@ -33,7 +41,7 @@ export function openAlexShortId(id: string): string {
 export async function openalexWorkById(id: string, mailto?: string): Promise<any | null> {
   const short = openAlexShortId(id);
   if (!short) return null;
-  const res = await fetch(withMailto(`${BASE}/works/${encodeURIComponent(short)}`, mailto));
+  const res = await fetch(withMailto(`${BASE}/works/${encodeURIComponent(short)}?select=${WORK_SELECT}`, mailto));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`OpenAlex respondeu ${res.status}`);
   return res.json();
@@ -41,7 +49,7 @@ export async function openalexWorkById(id: string, mailto?: string): Promise<any
 
 export async function openalexSearch(query: string, perPage = 6, mailto?: string): Promise<any[]> {
   const url = withMailto(
-    `${BASE}/works?search=${encodeURIComponent(query)}&per-page=${perPage}&select=id,doi,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,abstract_inverted_index,keywords,concepts,referenced_works_count,biblio,is_retracted`,
+    `${BASE}/works?search=${encodeURIComponent(query)}&per-page=${perPage}&select=id,doi,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,referenced_works_count,biblio,is_retracted`,
     mailto,
   );
   const res = await fetch(url);
@@ -66,10 +74,6 @@ export async function resolveOpenAlexWorks(ids: string[], mailto?: string, limit
     if (Array.isArray(data?.results)) out.push(...data.results);
   }
   return out;
-}
-
-export function openalexAbstract(w: any): string {
-  return abstractFromInvertedIndex(w?.abstract_inverted_index);
 }
 
 export function openalexYear(w: any): number | null {
@@ -99,44 +103,6 @@ export function openalexSource(w: any): string {
 
 export function openalexType(w: any): string {
   return cleanText(w?.type || '');
-}
-
-export function openalexConcepts(w: any): Concept[] {
-  const list = Array.isArray(w?.concepts) ? w.concepts : [];
-  return list
-    .map((c: any) => ({ name: cleanText(c?.display_name), score: typeof c?.score === 'number' ? c.score : undefined }))
-    .filter((c: Concept) => c.name)
-    .sort((a: Concept, b: Concept) => (b.score ?? 0) - (a.score ?? 0));
-}
-
-export function openalexKeywords(w: any): string[] {
-  const list = Array.isArray(w?.keywords) ? w.keywords : [];
-  return list
-    .slice()
-    .sort((a: any, b: any) => (b?.score ?? 0) - (a?.score ?? 0))
-    .map((k: any) => cleanText(k?.display_name))
-    .filter(Boolean);
-}
-
-export function openalexTopics(w: any): string[] {
-  const out: string[] = [];
-  const primary = w?.primary_topic?.display_name;
-  if (primary) out.push(cleanText(primary));
-  for (const t of Array.isArray(w?.topics) ? w.topics : []) {
-    if (t?.display_name) out.push(cleanText(t.display_name));
-  }
-  return Array.from(new Set(out)).filter(Boolean);
-}
-
-export function openalexSubjectAreas(w: any): string[] {
-  const out: string[] = [];
-  const sub = w?.primary_topic?.subfield?.display_name;
-  const field = w?.primary_topic?.field?.display_name;
-  const domain = w?.primary_topic?.domain?.display_name;
-  if (sub) out.push(cleanText(sub));
-  if (field) out.push(cleanText(field));
-  if (domain) out.push(cleanText(domain));
-  return Array.from(new Set(out)).filter(Boolean);
 }
 
 export function openalexAffiliations(w: any): { affiliations: string[]; institutions: string[]; countries: string[] } {

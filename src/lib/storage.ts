@@ -2,22 +2,22 @@ import type { Attachment, Library } from '../types';
 import { ConflictError } from '../types';
 import { newItem, nowIso, uid } from './util';
 
-const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
-const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const GH_API = 'https://api.github.com';
 const DEMO_KEY = 'litspace-drive-demo-v1';
 const DEMO_DB = 'litspace-drive-demo-files';
 const DEMO_STORE = 'pdfs';
-const SIMPLE_UPLOAD_LIMIT = 4.5 * 1024 * 1024;
+/** Limite de envio direto de PDF via Contents API (base64 em JSON). */
+export const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 export interface SaveOptions {
   force?: boolean;
+  message?: string;
 }
 
 export interface StorageAdapter {
-  mode: 'demo' | 'drive';
+  mode: 'demo' | 'github';
   label: string;
   libraryUrl?: string;
-  modifiedTime?: string;
   save(library: Library, opts?: SaveOptions): Promise<void>;
   uploadPdf(file: File): Promise<Attachment>;
   deleteAttachment(attachment: Attachment, permanent: boolean): Promise<void>;
@@ -25,7 +25,7 @@ export interface StorageAdapter {
   getAttachmentBlob(attachment: Attachment): Promise<Blob>;
 }
 
-/** Garante campos adicionados depois (bibliotecas antigas no Drive/localStorage). */
+/** Garante campos adicionados depois (bibliotecas antigas no GitHub/localStorage). */
 export function normalizeLibrary(lib: Library): Library {
   return {
     ...lib,
@@ -292,284 +292,389 @@ export class DemoStorage implements StorageAdapter {
   }
 }
 
-function driveQueryEscape(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+/* ---------------------------------- GitHub ---------------------------------- */
+
+/** Erro retornado pela API do GitHub (status HTTP + mensagem amigável). */
+export class GitHubError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'GitHubError';
+    this.status = status;
+  }
 }
 
-export interface DriveInitOptions {
-  getToken: (silent: boolean) => Promise<string>;
-  folderName: string;
+export function normalizeRepoPath(p: string): string {
+  return String(p || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+    .join('/');
 }
 
-export class DriveStorage implements StorageAdapter {
-  mode = 'drive' as const;
-  label = 'Google Drive';
-  libraryUrl: string;
-  modifiedTime: string;
+function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64.replace(/\s+/g, ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function encodeText(text: string): string {
+  return bytesToBase64(new TextEncoder().encode(text));
+}
+
+function decodeText(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes);
+}
+
+function safeRepoSegment(name: string): string {
+  const base =
+    String(name || '')
+      .replace(/\.pdf$/i, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'anexo';
+  return `${base}-${uid().slice(0, 8)}.pdf`;
+}
+
+function formatMb(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+}
+
+async function githubErrorMessage(res: Response): Promise<string> {
+  let detail = '';
+  try {
+    const text = await res.text();
+    if (text) {
+      try {
+        const j = JSON.parse(text);
+        detail = String(j?.message || '');
+        if (Array.isArray(j?.errors)) {
+          const extra = j.errors.map((e: any) => e?.message || e?.code || '').filter(Boolean).join('; ');
+          if (extra) detail += (detail ? ' ' : '') + extra;
+        }
+      } catch {
+        detail = text.slice(0, 160);
+      }
+    }
+  } catch {
+    /* ignora */
+  }
+  if (res.status === 401) return 'Token do GitHub inválido ou expirado. Confira o token em Configurações.';
+  if (res.status === 403) {
+    if (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail)) {
+      return 'Limite de requisições do GitHub atingido. Tente novamente em alguns minutos.';
+    }
+    return `O GitHub recusou a operação (HTTP 403). Verifique se o token tem permissão de Contents: Read and write neste repositório.${detail ? ' ' + detail : ''}`;
+  }
+  if (res.status === 404) {
+    return 'Repositório, branch ou arquivo não encontrado no GitHub. Verifique owner/repo, a branch e as permissões do token.';
+  }
+  return `GitHub respondeu ${res.status}${detail ? ': ' + detail : ''}`;
+}
+
+type GitHubAllowStatus = '409' | '422' | '404' | '403' | '401' | number;
+
+interface GitHubContentMeta {
+  sha: string;
+  path?: string;
+  html_url?: string;
+  content?: string;
+  encoding?: string;
+  size?: number;
+}
+
+interface GitHubPutResult {
+  content?: { sha?: string; path?: string; html_url?: string };
+  commit?: { sha?: string };
+}
+
+export interface GitHubInitOptions {
+  token: string;
+  owner: string;
+  repo: string;
+  branch?: string;
+  /** Pasta opcional dentro do repositório (ex.: "biblioteca"). Vazia = raiz. */
+  basePath?: string;
+}
+
+export class GitHubStorage implements StorageAdapter {
+  mode = 'github' as const;
+  label = 'GitHub';
+  libraryUrl = '';
+  librarySha = '';
+  loadedLibrary: Library = emptyLibrary();
+
   private token: string;
-  private getToken: (silent: boolean) => Promise<string>;
-  private rootFolderId: string;
-  private attachmentsFolderId: string;
-  private libraryFileId: string;
-  private folderName: string;
+  private owner: string;
+  private repo: string;
+  private branch: string;
+  private basePath: string;
+  private libraryPath: string;
+  private attachmentsDir: string;
+  private repoHtmlUrl = '';
 
-  private constructor(init: {
-    token: string;
-    getToken: (silent: boolean) => Promise<string>;
-    folderName: string;
-    rootFolderId: string;
-    attachmentsFolderId: string;
-    libraryFileId: string;
-    modifiedTime: string;
-    library: Library;
-  }) {
+  private constructor(init: { token: string; owner: string; repo: string; branch: string; basePath: string }) {
     this.token = init.token;
-    this.getToken = init.getToken;
-    this.folderName = init.folderName;
-    this.rootFolderId = init.rootFolderId;
-    this.attachmentsFolderId = init.attachmentsFolderId;
-    this.libraryFileId = init.libraryFileId;
-    this.modifiedTime = init.modifiedTime;
-    this.libraryUrl = `https://drive.google.com/drive/folders/${init.rootFolderId}`;
-    this.loadedLibrary = init.library;
+    this.owner = init.owner;
+    this.repo = init.repo;
+    this.branch = init.branch;
+    this.basePath = init.basePath;
+    this.libraryPath = init.basePath ? `${init.basePath}/library.json` : 'library.json';
+    this.attachmentsDir = init.basePath ? `${init.basePath}/attachments` : 'attachments';
   }
 
-  loadedLibrary: Library;
+  static async connect(opts: GitHubInitOptions): Promise<GitHubStorage> {
+    const token = String(opts.token || '').trim();
+    const owner = String(opts.owner || '').trim();
+    const repo = String(opts.repo || '').trim().replace(/\.git$/i, '');
+    if (!token) throw new Error('Informe o token pessoal do GitHub em Configurações.');
+    if (!owner || !repo) throw new Error('Informe o repositório do GitHub (owner/repo) em Configurações.');
+    const basePath = normalizeRepoPath(opts.basePath || '');
+    const storage = new GitHubStorage({ token, owner, repo, branch: String(opts.branch || '').trim(), basePath });
 
-  static async connect(opts: DriveInitOptions): Promise<DriveStorage> {
-    const token = await opts.getToken(false);
-    const storage = Object.create(DriveStorage.prototype) as DriveStorage;
-    storage.token = token;
-    storage.getToken = opts.getToken;
-    storage.folderName = opts.folderName || 'LitSpace Drive';
-    storage.rootFolderId = '';
-    storage.attachmentsFolderId = '';
-    storage.libraryFileId = '';
-    storage.modifiedTime = '';
-    storage.libraryUrl = '';
-    storage.loadedLibrary = emptyLibrary();
-
-    // 1) pasta raiz visível no Drive
-    const rootCacheKey = `lsd_root_${storage.folderName}`;
-    const cached = localStorage.getItem(rootCacheKey);
-    if (cached) {
-      const meta = await storage.fetchMeta(cached).catch(() => null);
-      if (meta && !meta.trashed && meta.mimeType === 'application/vnd.google-apps.folder') {
-        storage.rootFolderId = cached;
-      }
-    }
-    if (!storage.rootFolderId) {
-      const q = `name='${driveQueryEscape(storage.folderName)}' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'root' in parents`;
-      const found = await storage.listFiles(q);
-      if (found.length) storage.rootFolderId = found[0].id;
-      else storage.rootFolderId = await storage.createFolder(storage.folderName, undefined);
-      localStorage.setItem(rootCacheKey, storage.rootFolderId);
+    const infoRes = await storage.gh(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+    const info = await infoRes.json();
+    storage.repoHtmlUrl = info.html_url || `https://github.com/${owner}/${repo}`;
+    storage.branch = storage.branch || info.default_branch || 'main';
+    if (info.permissions && info.permissions.push === false) {
+      throw new Error(`O token não tem permissão de escrita em ${owner}/${repo}. Gere um token com Contents: Read and write.`);
     }
 
-    // 2) subpasta attachments
-    const attQ = `'${storage.rootFolderId}' in parents and name='attachments' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
-    const attFound = await storage.listFiles(attQ);
-    if (attFound.length) storage.attachmentsFolderId = attFound[0].id;
-    else storage.attachmentsFolderId = await storage.createFolder('attachments', storage.rootFolderId);
-
-    // 3) library.json
-    const libQ = `'${storage.rootFolderId}' in parents and name='library.json' and trashed=false`;
-    const libFound = await storage.listFiles(libQ);
-    if (libFound.length) {
-      storage.libraryFileId = libFound[0].id;
-      const res = await storage.authed(`${DRIVE_API}/${storage.libraryFileId}?alt=media`);
-      if (!res.ok) throw new Error(`Não foi possível ler library.json do Drive (HTTP ${res.status}).`);
-      const text = await res.text();
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text || '{}');
-      } catch {
-        throw new Error('library.json no Drive está corrompido (JSON inválido).');
-      }
-      if (!isValidLibrary(parsed)) throw new Error('library.json no Drive não está no formato esperado.');
-      storage.loadedLibrary = normalizeLibrary(parsed);
-      const meta = await storage.fetchMeta(storage.libraryFileId);
-      storage.modifiedTime = meta.modifiedTime || '';
-    } else {
-      const lib = emptyLibrary();
-      const created = await storage.uploadMultipart('library.json', 'application/json', new Blob([JSON.stringify(lib)], { type: 'application/json' }), storage.rootFolderId);
-      storage.libraryFileId = created.id;
-      storage.modifiedTime = created.modifiedTime || '';
-      storage.loadedLibrary = lib;
+    const refRes = await storage.gh(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${storage.branch.split('/').map(encodeURIComponent).join('/')}`,
+      {},
+      { allow: [404, 409] },
+    );
+    if (refRes.status === 404 || refRes.status === 409) {
+      throw new Error(`A branch "${storage.branch}" não existe em ${owner}/${repo} (ou o repositório ainda está vazio). Crie um commit inicial ou ajuste a branch em Configurações.`);
     }
-    storage.libraryUrl = `https://drive.google.com/drive/folders/${storage.rootFolderId}`;
+
+    await storage.loadOrCreate();
+    storage.libraryUrl = storage.buildLibraryUrl();
     return storage;
   }
 
-  private async authed(url: string, init: RequestInit = {}, canRetry = true): Promise<Response> {
-    const headers = new Headers(init.headers);
+  private buildLibraryUrl(): string {
+    if (!this.basePath) return this.repoHtmlUrl;
+    const branch = this.branch.split('/').map(encodeURIComponent).join('/');
+    return `${this.repoHtmlUrl}/tree/${branch}/${encodePath(this.basePath)}`;
+  }
+
+  private repoApi(): string {
+    return `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}`;
+  }
+
+  private contentsUrl(path: string): string {
+    return `${this.repoApi()}/contents/${encodePath(path)}`;
+  }
+
+  private branchUrl(): string {
+    return this.branch.split('/').map(encodeURIComponent).join('/');
+  }
+
+  private async gh(url: string, init: RequestInit = {}, opts: { allow?: GitHubAllowStatus[] } = {}): Promise<Response> {
+    const headers = new Headers(init.headers || {});
     headers.set('Authorization', `Bearer ${this.token}`);
-    const res = await fetch(url, { ...init, headers });
-    if (res.status === 401 && canRetry) {
-      try {
-        this.token = await this.getToken(true);
-      } catch {
-        throw new Error('Sessão do Google expirada. Clique em "Reconectar" para continuar.');
-      }
-      return this.authed(url, init, false);
+    if (!headers.has('Accept')) headers.set('Accept', 'application/vnd.github+json');
+    headers.set('X-GitHub-Api-Version', '2022-11-28');
+    const res = await fetch(url.startsWith('http') ? url : `${GH_API}${url}`, { ...init, headers });
+    if (!res.ok && !(opts.allow || []).includes(res.status)) {
+      throw new GitHubError(res.status, await githubErrorMessage(res));
     }
     return res;
   }
 
-  private async listFiles(q: string): Promise<Array<{ id: string; name?: string; modifiedTime?: string; size?: string }>> {
-    const fields = 'files(id,name,modifiedTime,size,mimeType)';
-    const url = `${DRIVE_API}?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}&spaces=drive&pageSize=20&orderBy=createdTime`;
-    const res = await this.authed(url);
-    if (!res.ok) throw new Error(`Drive recusou a listagem (HTTP ${res.status}): ${await safeText(res)}`);
-    const data = await res.json();
-    return Array.isArray(data.files) ? data.files : [];
-  }
-
-  private async fetchMeta(fileId: string): Promise<{ id: string; name?: string; modifiedTime?: string; trashed?: boolean; mimeType?: string }> {
-    const res = await this.authed(`${DRIVE_API}/${fileId}?fields=id,name,modifiedTime,trashed,mimeType`);
-    if (!res.ok) throw new Error(`Drive recusou a leitura de metadados (HTTP ${res.status})`);
+  private async fetchLibraryMeta(): Promise<GitHubContentMeta | null> {
+    const res = await this.gh(`${this.contentsUrl(this.libraryPath)}?ref=${encodeURIComponent(this.branch)}`, {}, { allow: [404] });
+    if (res.status === 404) return null;
     return res.json();
   }
 
-  private async createFolder(name: string, parentId?: string): Promise<string> {
-    const body: Record<string, unknown> = { name, mimeType: 'application/vnd.google-apps.folder' };
-    if (parentId) body.parents = [parentId];
-    const res = await this.authed(`${DRIVE_API}?fields=id`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`Não foi possível criar a pasta "${name}" no Drive (HTTP ${res.status}): ${await safeText(res)}`);
-    const data = await res.json();
-    return data.id as string;
+  private async readContentBytes(meta: GitHubContentMeta): Promise<Uint8Array> {
+    if (typeof meta.content === 'string' && meta.content.length > 0) return base64ToBytes(meta.content);
+    if (typeof meta.size === 'number' && meta.size === 0) return new Uint8Array();
+    if (!meta.sha) throw new Error('O GitHub não retornou o sha de library.json.');
+    const res = await this.gh(`${this.repoApi()}/git/blobs/${meta.sha}`);
+    const blob = await res.json();
+    if (!blob || blob.encoding !== 'base64' || typeof blob.content !== 'string') {
+      throw new Error('Formato de blob inesperado do GitHub ao ler library.json.');
+    }
+    return base64ToBytes(blob.content);
   }
 
-  private async uploadMultipart(name: string, mime: string, content: Blob, parentId: string): Promise<{ id: string; modifiedTime?: string; webViewLink?: string; size?: number }> {
-    const boundary = 'lsd_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-    const metadata = { name, parents: [parentId], mimeType: mime };
-    const body = new Blob([
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
-      `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`,
-      content,
-      `\r\n--${boundary}--`,
-    ]);
-    const url = `${DRIVE_UPLOAD}?uploadType=multipart&fields=${encodeURIComponent('id,name,size,mimeType,webViewLink,modifiedTime')}`;
-    const res = await this.authed(url, {
-      method: 'POST',
-      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body,
-    });
-    if (!res.ok) throw new Error(`Falha no upload para o Drive (HTTP ${res.status}): ${await safeText(res)}`);
+  private async putFile(path: string, base64: string, message: string, sha?: string): Promise<GitHubPutResult> {
+    const body: Record<string, unknown> = { message, content: base64, branch: this.branch };
+    if (sha) body.sha = sha;
+    const res = await this.gh(
+      this.contentsUrl(path),
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      { allow: [409, 422] },
+    );
+    if (!res.ok) throw new GitHubError(res.status, await githubErrorMessage(res));
     return res.json();
   }
 
-  private async uploadResumable(name: string, mime: string, file: Blob, parentId: string): Promise<{ id: string; modifiedTime?: string; webViewLink?: string; size?: number }> {
-    const metadata = { name, parents: [parentId], mimeType: mime };
-    const initRes = await this.authed(`${DRIVE_UPLOAD}?uploadType=resumable&fields=${encodeURIComponent('id,name,size,mimeType,webViewLink,modifiedTime')}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': mime,
-        'X-Upload-Content-Length': String(file.size),
-      },
-      body: JSON.stringify(metadata),
-    });
-    if (!initRes.ok) throw new Error(`Falha ao iniciar upload no Drive (HTTP ${initRes.status}): ${await safeText(initRes)}`);
-    const location = initRes.headers.get('Location') || initRes.headers.get('location');
-    if (!location) throw new Error('O navegador não expôs a URL de upload do Drive. Tente um PDF menor que 4,5 MB.');
-    const putRes = await fetch(location, {
-      method: 'PUT',
-      headers: { 'Content-Type': mime, 'Content-Length': String(file.size) },
-      body: file,
-    });
-    if (!putRes.ok && putRes.status !== 308) throw new Error(`Falha no envio do PDF ao Drive (HTTP ${putRes.status}).`);
-    return putRes.json();
+  private isConflictStatus(e: unknown): e is GitHubError {
+    if (!(e instanceof GitHubError)) return false;
+    if (e.status === 409) return true;
+    return e.status === 422 && /sha|already exists|does not match|expected/i.test(e.message);
+  }
+
+  private async loadOrCreate(): Promise<void> {
+    let meta = await this.fetchLibraryMeta();
+    if (!meta) {
+      const lib = emptyLibrary();
+      try {
+        const created = await this.putFile(this.libraryPath, encodeText(JSON.stringify(lib)), 'Criar biblioteca LitSpace Drive');
+        const sha = created?.content?.sha;
+        if (!sha) throw new Error('O GitHub não retornou o sha de library.json.');
+        this.librarySha = sha;
+        this.loadedLibrary = lib;
+        return;
+      } catch (e) {
+        if (e instanceof GitHubError && e.status === 404) {
+          throw new Error('Não foi possível criar library.json no repositório. Verifique se a branch existe e se o token tem permissão de escrita (Contents: Read and write).');
+        }
+        if (this.isConflictStatus(e)) meta = await this.fetchLibraryMeta();
+        else throw e;
+      }
+    }
+    if (!meta) throw new Error('library.json não foi encontrado no repositório.');
+    await this.loadExisting(meta);
+  }
+
+  private async loadExisting(meta: GitHubContentMeta): Promise<void> {
+    const bytes = await this.readContentBytes(meta);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decodeText(bytes) || '{}');
+    } catch {
+      throw new Error('library.json no repositório está corrompido (JSON inválido).');
+    }
+    if (!isValidLibrary(parsed)) throw new Error('library.json no repositório não está no formato esperado.');
+    this.librarySha = meta.sha;
+    this.loadedLibrary = normalizeLibrary(parsed);
   }
 
   async save(library: Library, opts: SaveOptions = {}): Promise<void> {
-    const meta = await this.fetchMeta(this.libraryFileId);
-    if (!opts.force && this.modifiedTime && meta.modifiedTime && meta.modifiedTime !== this.modifiedTime) {
-      throw new ConflictError();
+    const payload = encodeText(JSON.stringify(library));
+    const message = opts.message || `Atualizar biblioteca (revisão ${library.revision})`;
+    let sha = this.librarySha;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const data = await this.putFile(this.libraryPath, payload, message, sha || undefined);
+        const newSha = data?.content?.sha;
+        if (!newSha) throw new Error('O GitHub não retornou o sha de library.json depois de salvar.');
+        this.librarySha = newSha;
+        return;
+      } catch (e) {
+        if (this.isConflictStatus(e)) {
+          if (opts.force && attempt === 0) {
+            const meta = await this.fetchLibraryMeta();
+            if (!meta) throw new Error('library.json não existe mais no repositório.');
+            sha = meta.sha;
+            this.librarySha = meta.sha;
+            continue;
+          }
+          throw new ConflictError('A biblioteca no GitHub foi alterada por outro dispositivo ou aba.');
+        }
+        throw e;
+      }
     }
-    const payload = JSON.stringify(library);
-    const url = `${DRIVE_UPLOAD}/${this.libraryFileId}?uploadType=media&fields=${encodeURIComponent('id,modifiedTime')}`;
-    const res = await this.authed(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: payload,
-    });
-    if (!res.ok) throw new Error(`Não foi possível salvar library.json no Drive (HTTP ${res.status}): ${await safeText(res)}`);
-    const data = await res.json();
-    if (data.modifiedTime) this.modifiedTime = data.modifiedTime;
   }
 
-  /** Rebaixa a versão remota após conflito (quando o usuário escolhe recarregar). */
+  /** Recarrega library.json do GitHub e atualiza o sha conhecido (após conflito). */
   async reload(): Promise<Library> {
-    const res = await this.authed(`${DRIVE_API}/${this.libraryFileId}?alt=media`);
-    if (!res.ok) throw new Error(`Não foi possível recarregar a biblioteca (HTTP ${res.status}).`);
-    const parsed = JSON.parse(await res.text());
-    if (!isValidLibrary(parsed)) throw new Error('library.json no Drive não está no formato esperado.');
-    const meta = await this.fetchMeta(this.libraryFileId);
-    this.modifiedTime = meta.modifiedTime || '';
-    this.loadedLibrary = normalizeLibrary(parsed);
+    const meta = await this.fetchLibraryMeta();
+    if (!meta) throw new Error('library.json não foi encontrado no repositório.');
+    await this.loadExisting(meta);
     return this.loadedLibrary;
   }
 
   async uploadPdf(file: File): Promise<Attachment> {
     const mime = file.type || 'application/pdf';
     const name = file.name || 'anexo.pdf';
-    const data =
-      file.size <= SIMPLE_UPLOAD_LIMIT
-        ? await this.uploadMultipart(name, mime, file, this.attachmentsFolderId)
-        : await this.uploadResumable(name, mime, file, this.attachmentsFolderId);
+    if (file.size > MAX_PDF_BYTES) {
+      throw new Error(`"${name}" tem ${formatMb(file.size)} MB; o limite para envio direto ao GitHub é ${formatMb(MAX_PDF_BYTES)} MB.`);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const repoPath = `${this.attachmentsDir}/${safeRepoSegment(name)}`;
+    const res = await this.gh(this.contentsUrl(repoPath), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: `Adicionar PDF: ${name}`, content: bytesToBase64(bytes), branch: this.branch }),
+    });
+    const data = await res.json();
+    const sha = data?.content?.sha;
+    if (!sha) throw new Error('O GitHub não retornou o sha do PDF enviado.');
     return {
       id: uid(),
       name,
-      fileId: data.id,
-      webViewLink: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`,
-      size: typeof data.size === 'number' ? data.size : undefined,
+      fileId: sha,
+      repoPath: data?.content?.path || repoPath,
+      webViewLink: data?.content?.html_url || `${this.repoHtmlUrl}/blob/${this.branchUrl()}/${encodePath(repoPath)}`,
+      size: file.size,
       mimeType: mime,
     };
   }
 
-  async deleteAttachment(attachment: Attachment, permanent: boolean): Promise<void> {
-    if (!attachment.fileId) return;
-    if (permanent) {
-      const res = await this.authed(`${DRIVE_API}/${attachment.fileId}`, { method: 'DELETE' });
-      if (!res.ok && res.status !== 404) {
-        throw new Error(`O Drive não permitiu excluir "${attachment.name}" (HTTP ${res.status}).`);
-      }
-    } else {
-      const res = await this.authed(`${DRIVE_API}/${attachment.fileId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trashed: true }),
-      });
-      if (!res.ok && res.status !== 404) {
-        throw new Error(`O Drive não permitiu mover "${attachment.name}" para a lixeira (HTTP ${res.status}).`);
-      }
+  private async currentFileSha(repoPath: string): Promise<string | null> {
+    const res = await this.gh(`${this.contentsUrl(repoPath)}?ref=${encodeURIComponent(this.branch)}`, {}, { allow: [404] });
+    if (res.status === 404) return null;
+    const meta = await res.json();
+    return typeof meta?.sha === 'string' ? meta.sha : null;
+  }
+
+  async deleteAttachment(attachment: Attachment): Promise<void> {
+    const repoPath = attachment.repoPath;
+    if (!repoPath) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const sha = attempt === 0 ? attachment.fileId : await this.currentFileSha(repoPath);
+      if (!sha) return;
+      const res = await this.gh(
+        this.contentsUrl(repoPath),
+        {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: `Remover PDF: ${attachment.name}`, sha, branch: this.branch }),
+        },
+        { allow: [404, 409, 422] },
+      );
+      if (res.ok) return;
+      if (res.status === 404) return; // já não existe no repositório
+      if ((res.status === 409 || res.status === 422) && attempt === 0) continue; // sha desatualizado: busca o atual e tenta de novo
+      throw new GitHubError(res.status, await githubErrorMessage(res));
     }
   }
 
   async getAttachmentBlob(attachment: Attachment): Promise<Blob> {
-    if (!attachment.fileId) throw new Error('Anexo sem arquivo no Drive.');
-    const res = await this.authed(`${DRIVE_API}/${attachment.fileId}?alt=media`);
-    if (!res.ok) throw new Error(`Não foi possível baixar "${attachment.name}" do Drive (HTTP ${res.status}).`);
-    return res.blob();
-  }
-}
-
-async function safeText(res: Response): Promise<string> {
-  try {
-    const t = await res.text();
-    if (!t) return '';
-    try {
-      const j = JSON.parse(t);
-      return j?.error?.message || t.slice(0, 180);
-    } catch {
-      return t.slice(0, 180);
+    if (!attachment.repoPath) throw new Error('Anexo sem caminho no repositório do GitHub.');
+    const res = await this.gh(
+      `${this.contentsUrl(attachment.repoPath)}?ref=${encodeURIComponent(this.branch)}`,
+      { headers: { Accept: 'application/vnd.github.raw' } },
+      { allow: [404] },
+    );
+    if (res.status === 404) {
+      throw new Error(`"${attachment.name}" não foi encontrado no repositório (pode ter sido removido em outro dispositivo).`);
     }
-  } catch {
-    return '';
+    return res.blob();
   }
 }

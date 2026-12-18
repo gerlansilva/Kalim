@@ -103,6 +103,7 @@ export function parseCslJson(text: string): Item[] {
       issn: cleanText(d.ISSN || ''),
       isbn: cleanText(d.ISBN || ''),
       abstract: cleanText(d.abstract || ''),
+      abstractSource: d.abstract ? 'import' : undefined,
       language: cleanText(d.language || ''),
       keywords: uniqueStrings(cleanText(d.keyword || '').split(/[;,]/).map((k) => k.trim()).filter(Boolean)),
       keywordsPlus: [],

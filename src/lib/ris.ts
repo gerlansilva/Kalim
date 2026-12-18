@@ -98,6 +98,7 @@ export function parseRIS(text: string): Item[] {
       issn: !isBook && sn ? sn : '',
       isbn: isBook && sn ? sn : '',
       abstract: get('AB') || get('N2'),
+      abstractSource: get('AB') || get('N2') ? 'import' : undefined,
       language: get('LA'),
       keywords: uniqueStrings(keywords),
       keywordsPlus: [],

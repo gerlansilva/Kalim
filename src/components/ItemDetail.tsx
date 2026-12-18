@@ -56,7 +56,9 @@ function textToKeywords(text: string): string[] {
 
 interface ItemDetailProps {
   item: Item | null;
-  mode: 'demo' | 'drive';
+  /** Muda quando a biblioteca é recarregada do GitHub: descarta rascunho local e usa o item remoto. */
+  resetToken: number;
+  mode: 'demo' | 'github';
   busy: boolean;
   onSave: (item: Item) => Promise<boolean>;
   onEnrich: (item: Item) => Promise<void>;
@@ -65,7 +67,7 @@ interface ItemDetailProps {
   onOpenAttachment: (item: Item, attachment: Attachment) => void;
 }
 
-export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRemoveAttachment, onOpenAttachment }: ItemDetailProps) {
+export function ItemDetail({ item, resetToken, mode, busy, onSave, onEnrich, onDelete, onRemoveAttachment, onOpenAttachment }: ItemDetailProps) {
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
   const [kwText, setKwText] = useState('');
@@ -77,12 +79,16 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
   draftRef.current = draft;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const resetRef = useRef(resetToken);
 
   useEffect(() => {
+    const externalReset = resetRef.current !== resetToken;
+    resetRef.current = resetToken;
     const current = draftRef.current;
     // Se o usuário tem edições não salvas e o item só mudou por causa de marcações
     // salvas no leitor de PDF, preserva o rascunho e sincroniza apenas as marcações.
-    if (item && current && current.id === item.id && dirtyRef.current) {
+    // Um recarregamento explícito do GitHub (resetToken) descarta o rascunho.
+    if (!externalReset && item && current && current.id === item.id && dirtyRef.current) {
       setDraft((d) => (d ? { ...d, annotations: item.annotations ?? [] } : d));
       return;
     }
@@ -92,7 +98,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
     setKwText(item ? keywordsToText(item.keywords) : '');
     setTagsText(item ? keywordsToText(item.tags) : '');
     setDirty(false);
-  }, [item?.id, item?.modified]);
+  }, [item?.id, item?.modified, resetToken]);
 
   if (!item || !draft) {
     return (
@@ -100,7 +106,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
         <div className="empty-detail-inner">
           <div className="empty-icon"><Icon name="book" size={26} /></div>
           <h3>Selecione um item</h3>
-          <p>À direita aparecem os metadados completos, os campos que o Zotero não exporta (referências citadas, citações, palavras-chave indexadas, áreas, vínculos e acesso aberto) e os anexos no Drive.</p>
+          <p>À direita aparecem os metadados completos, os campos que o Zotero não exporta (referências citadas, citações, palavras-chave indexadas, áreas, vínculos e acesso aberto) e os anexos no GitHub.</p>
           <p className="hint">Use <b>Adicionar</b> para incluir por DOI, título, PDF ou importar uma exportação do Zotero.</p>
         </div>
       </aside>
@@ -261,8 +267,21 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
               />
             </label>
             <label className="span2">
-              <span>Resumo</span>
-              <textarea className="input textarea" rows={5} value={draft.abstract ?? ''} onChange={(e) => patch({ abstract: e.target.value })} />
+              <span>
+                Resumo
+                {draft.abstractSource && (
+                  <em>
+                    {draft.abstractSource === 'crossref'
+                      ? 'via Crossref'
+                      : draft.abstractSource === 'europepmc'
+                        ? 'via Europe PMC (PubMed)'
+                        : draft.abstractSource === 'import'
+                          ? 'importado'
+                          : 'editado manualmente'}
+                  </em>
+                )}
+              </span>
+              <textarea className="input textarea" rows={5} value={draft.abstract ?? ''} onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })} />
             </label>
             <label className="span2">
               <span>Palavras-chave do autor <em>separadas por ;</em></span>
@@ -282,19 +301,19 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
         <section className="d-section">
           <div className="section-head">
             <h4>Metadados enriquecidos</h4>
-            <button className="btn primary sm" onClick={handleEnrich} disabled={busy || enriching || saving} title="Buscar no Crossref e OpenAlex">
+            <button className="btn primary sm" onClick={handleEnrich} disabled={busy || enriching || saving} title="Buscar no Crossref, Europe PMC e OpenAlex">
               <Icon name="sparkles" size={14} /> {enriching ? 'Enriquecendo…' : enriched ? 'Re-enriquecer' : 'Enriquecer'}
             </button>
           </div>
           {enriched ? (
             <p className="enrich-meta">
               Atualizado em {formatDateShort(item.enrichedAt)}
-              {item.enrichmentSources?.length ? ` via ${item.enrichmentSources.map((s) => (s === 'openalex' ? 'OpenAlex' : s === 'crossref' ? 'Crossref' : s)).join(' + ')}` : ''}
+              {item.enrichmentSources?.length ? ` via ${item.enrichmentSources.map((s) => (s === 'openalex' ? 'OpenAlex' : s === 'crossref' ? 'Crossref' : s === 'europepmc' ? 'Europe PMC' : s)).join(' + ')}` : ''}
             </p>
           ) : (
             <p className="hint">
-              Ainda sem enriquecimento. O botão busca no Crossref e no OpenAlex: resumo, palavras-chave indexadas, áreas, vínculos,
-              acesso aberto, contagem de citações e as referências citadas (que o Zotero não exporta).
+              O botão busca no Crossref e no Europe PMC (resumo, palavras-chave e áreas, dados reais das editoras/indexadores)
+              e no OpenAlex só campos objetivos: citações, acesso aberto, vínculos e referências. Nada gerado por IA.
             </p>
           )}
 
@@ -336,7 +355,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
 
           {keywordsPlus.length > 0 && (
             <div className="chip-block">
-              <div className="chip-label">Palavras-chave indexadas <em>Index Keywords</em></div>
+              <div className="chip-label">Palavras-chave indexadas <em>MeSH / indexadores</em></div>
               <div className="chips">
                 {keywordsPlus.map((k) => (
                   <span className="chip" key={k}>{k}</span>
@@ -347,7 +366,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
 
           {concepts.length > 0 && (
             <div className="chip-block">
-              <div className="chip-label">Conceitos <em>OpenAlex</em></div>
+              <div className="chip-label">Conceitos</div>
               <div className="chips">
                 {concepts.map((c) => (
                   <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
@@ -401,7 +420,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
             <h4>Anexos <em>{draft.attachments.length}</em></h4>
           </div>
           {draft.attachments.length === 0 ? (
-            <p className="hint">Nenhum PDF anexado. Use “Adicionar → PDF” para enviar um arquivo para <code>attachments/</code> no Drive. Depois clique nele aqui para ler e marcar trechos.</p>
+            <p className="hint">Sem PDF anexado. Use “Adicionar → PDF”; depois clique no anexo para ler e marcar.</p>
           ) : (
             <div className="att-list">
               {draft.attachments.map((a) => {
@@ -426,10 +445,10 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
                         <Icon name="book" size={14} />
                       </button>
                     ) : (
-                      <span className="att-local" title="Modo local sem os bytes do PDF: remova e envie novamente">sem arquivo</span>
+                      <span className="att-local" title="PDF sem bytes neste navegador: remova e envie de novo">sem arquivo</span>
                     )}
                     {a.webViewLink && (
-                      <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no Drive">
+                      <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no GitHub">
                         <Icon name="external" size={14} />
                       </a>
                     )}
@@ -442,7 +461,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
             </div>
           )}
           {draft.attachments.length > 0 && (
-            <p className="hint">Clique no nome do PDF para ler e fazer marcações (destaques e notas). No modo local os PDFs ficam no IndexedDB deste navegador; conectado ao Drive, ficam em <code>attachments/</code>.</p>
+            <p className="hint">Clique no PDF para ler e marcar. No modo local ele fica no IndexedDB deste navegador; conectado, em <code>attachments/</code> no GitHub.</p>
           )}
         </section>
       </div>

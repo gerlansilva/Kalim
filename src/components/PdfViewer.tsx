@@ -180,7 +180,7 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
     return () => ro.disconnect();
   }, []);
 
-  /* Carrega o PDF (do Drive ou do IndexedDB, conforme o adaptador). */
+  /* Carrega o PDF (do GitHub ou do IndexedDB, conforme o adaptador). */
   useEffect(() => {
     let cancelled = false;
     let task: any = null;
@@ -513,8 +513,8 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
             <button className={'btn sm' + (fitMode ? ' active' : '')} onClick={() => setFitMode(true)} disabled={!doc} title="Ajustar à tela">Ajustar</button>
           </div>
           {attachment.webViewLink && (
-            <a className="btn sm" href={attachment.webViewLink} target="_blank" rel="noreferrer" title="Abrir no Google Drive">
-              <Icon name="external" size={13} /> Drive
+            <a className="btn sm" href={attachment.webViewLink} target="_blank" rel="noreferrer" title="Abrir no GitHub">
+              <Icon name="external" size={13} /> GitHub
             </a>
           )}
           <button className="btn sm" onClick={onClose} title="Fechar leitor (Esc)" aria-label="Fechar leitor">

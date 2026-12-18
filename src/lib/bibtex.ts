@@ -283,6 +283,7 @@ export function parseBibTeX(text: string): Item[] {
       issn: cleanBibValue(f.issn || ''),
       isbn: cleanBibValue(f.isbn || ''),
       abstract: cleanBibValue(f.abstract || ''),
+      abstractSource: f.abstract ? 'import' : undefined,
       language: cleanBibValue(f.language || ''),
       keywords: uniqueStrings(keywords),
       keywordsPlus: [],

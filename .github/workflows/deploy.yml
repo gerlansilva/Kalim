@@ -30,8 +30,6 @@ jobs:
 
       - name: Build
         env:
-          # Client ID público do OAuth (pode ser configurado em Settings → Secrets and variables → Actions → Variables)
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
           # Ajusta os caminhos dos assets para /<nome-do-repositorio>/ (GitHub Pages de projeto)
           VITE_BASE: /${{ github.event.repository.name }}/
         run: npm run build

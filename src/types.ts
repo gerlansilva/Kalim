@@ -18,7 +18,10 @@ export interface Author {
 export interface Attachment {
   id: string;
   name: string;
+  /** No GitHub: sha do blob no repositório (usado para excluir com segurança). No modo local: "local:<id>". */
   fileId?: string;
+  /** Caminho do PDF dentro do repositório do GitHub (ex.: attachments/artigo-a1b2c3d4.pdf). */
+  repoPath?: string;
   webViewLink?: string;
   size?: number;
   mimeType?: string;
@@ -78,6 +81,8 @@ export interface Item {
   issn?: string;
   isbn?: string;
   abstract?: string;
+  /** Origem do resumo: Crossref (editora), importação (Zotero) ou edição manual. Nunca OpenAlex/IA. */
+  abstractSource?: 'crossref' | 'europepmc' | 'import' | 'manual';
   language?: string;
 
   /** Palavras-chave do autor (Zotero/BibTeX/RIS). */
@@ -124,9 +129,14 @@ export interface Library {
 }
 
 export interface Settings {
-  clientId: string;
+  /** Token pessoal do GitHub (fine-grained ou clássico com escopo repo). Fica só neste navegador. */
+  githubToken: string;
+  githubOwner: string;
+  githubRepo: string;
+  githubBranch: string;
+  /** Pasta opcional dentro do repositório; vazia = raiz (library.json + attachments/). */
+  githubPath: string;
   mailto: string;
-  folderName: string;
   refLimit: number;
 }
 

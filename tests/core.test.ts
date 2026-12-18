@@ -6,7 +6,8 @@ import { serializeExport, toScopusCsv } from '../src/lib/exporters';
 import { formatOpenAlexReference } from '../src/lib/openalex';
 import { enrichItem, mergeEnriched } from '../src/lib/enrich';
 import { detectFormat, findDuplicate, parseImportText } from '../src/lib/importers';
-import { DemoStorage, seedLibrary } from '../src/lib/storage';
+import { DemoStorage, GitHubStorage, base64ToBytes, bytesToBase64, normalizeRepoPath, seedLibrary } from '../src/lib/storage';
+import { ConflictError } from '../src/types';
 import {
   abstractFromInvertedIndex,
   extractDoisFromText,
@@ -338,7 +339,7 @@ describe('enriquecimento', () => {
     is_retracted: false,
   };
 
-  it('mescla Crossref + OpenAlex preservando campos pessoais', () => {
+  it('mescla Crossref + Europe PMC + OpenAlex preservando campos pessoais e ignora campos de IA do OpenAlex', () => {
     const original = baseItem({
       title: 'rascunho',
       abstract: '',
@@ -353,11 +354,14 @@ describe('enriquecimento', () => {
     const out = mergeEnriched(original, {
       crossref: crossrefFixture,
       openalex: openalexFixture,
+      europepmc: { abstract: 'Resumo do PubMed.', keywords: ['author kw'], mesh: ['Bibliometrics', 'Data Collection'] },
       references: ['ref A', 'ref B'],
     });
     expect(out.title).toBe('Bibliometric Methods in Management and Organization');
     expect(out.citedByCount).toBe(1600);
+    // Resumo vem da Crossref (editora), não do OpenAlex.
     expect(out.abstract).toBe('Literature review of bibliometric methods.');
+    expect(out.abstractSource).toBe('crossref');
     expect(out.authors).toHaveLength(2);
     expect(out.volume).toBe('18');
     expect(out.pages).toBe('429-472');
@@ -366,19 +370,51 @@ describe('enriquecimento', () => {
     expect(out.openAccess?.isOa).toBe(true);
     expect(out.openAccess?.pdfUrl).toBe('https://example.org/oa.pdf');
     expect(out.openAlexId).toBe('W2111047564');
-    expect(out.keywordsPlus).toContain('citation analysis');
-    expect(out.keywordsPlus).toContain('Bibliometrics');
-    expect(out.concepts.map((c) => c.name)).toEqual(['Bibliometrics']); // score < 0.25 descartado
+    // Nada de keywords/concepts/topics/abstract gerados por IA do OpenAlex.
+    expect(out.keywordsPlus).toEqual(['Bibliometrics', 'Data Collection']);
+    expect(out.concepts).toEqual([]);
+    expect(out.topics).toEqual([]);
+    expect(out.keywords).toEqual(['meu termo', 'author kw']);
+    // subject da Crossref é metadado da editora e é mantido.
     expect(out.subjects).toContain('Strategy and Management');
     expect(out.institutions).toEqual(['University of Ljubljana']);
     expect(out.countries).toEqual(['SI']);
     expect(out.references).toEqual(['ref A', 'ref B']);
     expect(out.tags).toEqual(['pessoal']);
     expect(out.notes).toBe('minha nota');
-    expect(out.keywords).toEqual(['meu termo']);
     expect(out.attachments).toHaveLength(1);
     expect(out.enrichedAt).toBeTruthy();
-    expect(out.enrichmentSources).toEqual(['crossref', 'openalex']);
+    expect(out.enrichmentSources).toEqual(['crossref', 'europepmc', 'openalex']);
+  });
+
+  it('usa o resumo do Europe PMC quando a Crossref não traz resumo e descarta resumo antigo de origem incerta', () => {
+    const noAbstract = { ...crossrefFixture, abstract: undefined } as any;
+    const withEpmc = mergeEnriched(baseItem({ abstract: 'texto gerado por IA', abstractSource: undefined, keywords: [] }), {
+      crossref: noAbstract,
+      openalex: openalexFixture,
+      europepmc: { abstract: 'Resumo real do PubMed.', keywords: ['author kw'], mesh: [] },
+    });
+    expect(withEpmc.abstract).toBe('Resumo real do PubMed.');
+    expect(withEpmc.abstractSource).toBe('europepmc');
+    expect(withEpmc.keywords).toEqual(['author kw']);
+    // keywords/concepts do OpenAlex não entram.
+    expect(withEpmc.keywordsPlus).toEqual([]);
+    expect(withEpmc.concepts).toEqual([]);
+
+    const withoutAbstract = mergeEnriched(baseItem({ abstract: 'texto gerado por IA', abstractSource: undefined }), {
+      crossref: noAbstract,
+      openalex: openalexFixture,
+    });
+    expect(withoutAbstract.abstract).toBe('');
+    expect(withoutAbstract.abstractSource).toBeUndefined();
+
+    // Resumo editado/importado é preservado quando as APIs não trazem resumo.
+    const manual = mergeEnriched(baseItem({ abstract: 'meu resumo', abstractSource: 'manual' }), {
+      crossref: noAbstract,
+      openalex: openalexFixture,
+    });
+    expect(manual.abstract).toBe('meu resumo');
+    expect(manual.abstractSource).toBe('manual');
   });
 
   it('formata referência do OpenAlex no padrão Scopus', () => {
@@ -453,7 +489,15 @@ describe('enriquecimento', () => {
     try {
       const w = await openalexWorkById('https://openalex.org/W2108680868', 'a@b.c');
       expect(w.id).toBe('https://openalex.org/W2108680868');
-      expect(String(fetchMock.mock.calls[0][0])).toBe('https://api.openalex.org/works/W2108680868?mailto=a%40b.c');
+      const called = String(fetchMock.mock.calls[0][0]);
+      expect(called).toMatch(/^https:\/\/api\.openalex\.org\/works\/W2108680868\?select=/);
+      expect(called).toContain('&mailto=a%40b.c');
+      // O select pedido ao OpenAlex exclui de propósito os campos gerados por IA/não objetivos.
+      const select = decodeURIComponent(called.split('select=')[1].split('&')[0]);
+      expect(select).not.toContain('abstract_inverted_index');
+      expect(select).not.toContain('concepts');
+      expect(select).not.toContain('keywords');
+      expect(select).not.toContain('topics');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -536,6 +580,153 @@ describe('armazenamento local', () => {
       // Em ambiente Node não há IndexedDB: o anexo é criado, mas sem bytes para abrir.
       expect(att.fileId).toBeUndefined();
       await expect(demo.getAttachmentBlob(att)).rejects.toThrow(/bytes não estão armazenados/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+/* ------------------------------ GitHubStorage (API simulada) ------------------------------ */
+
+function makeGitHubMock() {
+  const files = new Map<string, { base64: string; sha: string }>();
+  let seq = 0;
+  const newSha = () => 'sha' + String(++seq).padStart(4, '0');
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const base = '/repos/eu/lib';
+  const fetchMock = vi.fn(async (input: any, init: any = {}) => {
+    const url = new URL(String(input));
+    const method = String(init.method || 'GET').toUpperCase();
+    const headers = new Headers(init.headers || {});
+    if (headers.get('Authorization') !== 'Bearer tok') return json({ message: 'Bad credentials' }, 401);
+    const p = url.pathname;
+    if (method === 'GET' && p === base) {
+      return json({ default_branch: 'main', html_url: 'https://github.com/eu/lib', size: 12, permissions: { push: true } });
+    }
+    if (method === 'GET' && p === `${base}/git/ref/heads/main`) return json({ object: { sha: 'commit0' } });
+    if (method === 'GET' && p.startsWith(`${base}/git/blobs/`)) {
+      const sha = p.slice(`${base}/git/blobs/`.length);
+      const found = [...files.entries()].find(([, f]) => f.sha === sha);
+      if (!found) return json({ message: 'Not Found' }, 404);
+      return json({ sha, encoding: 'base64', content: found[1].base64 });
+    }
+    if (p.startsWith(`${base}/contents/`)) {
+      const path = decodeURIComponent(p.slice(`${base}/contents/`.length));
+      const existing = files.get(path);
+      if (method === 'GET') {
+        if (!existing) return json({ message: 'Not Found' }, 404);
+        if (String(headers.get('Accept') || '').includes('raw')) {
+          return new Response(base64ToBytes(existing.base64) as unknown as BodyInit, { status: 200 });
+        }
+        return json({ sha: existing.sha, path, content: existing.base64, encoding: 'base64', size: base64ToBytes(existing.base64).length });
+      }
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (existing) {
+          if (!body.sha) return json({ message: "Invalid request. 'sha' wasn't supplied." }, 422);
+          if (body.sha !== existing.sha) return json({ message: `${path} does not match ${body.sha}` }, 409);
+        } else if (body.sha) {
+          return json({ message: 'Not Found' }, 404);
+        }
+        const sha = newSha();
+        files.set(path, { base64: body.content, sha });
+        return json({ content: { sha, path, html_url: `https://github.com/eu/lib/blob/main/${path}` }, commit: { sha: 'commit-' + sha } }, existing ? 200 : 201);
+      }
+      if (method === 'DELETE') {
+        const body = JSON.parse(String(init.body));
+        if (!existing) return json({ message: 'Not Found' }, 404);
+        if (body.sha !== existing.sha) return json({ message: 'sha mismatch' }, 409);
+        files.delete(path);
+        return json({ content: null, commit: { sha: 'commit-del' } });
+      }
+    }
+    return json({ message: 'Not Found' }, 404);
+  });
+  return { fetchMock, files };
+}
+
+describe('GitHubStorage', () => {
+  it('normaliza caminhos do repositório', () => {
+    expect(normalizeRepoPath('/biblioteca//pdfs/')).toBe('biblioteca/pdfs');
+    expect(normalizeRepoPath('')).toBe('');
+    expect(normalizeRepoPath('a/../b')).toBe('a/b');
+  });
+
+  it('conecta, cria library.json na pasta, envia PDF, salva, recarrega e exclui', async () => {
+    const { fetchMock, files } = makeGitHubMock();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const storage = await GitHubStorage.connect({ token: 'tok', owner: 'eu', repo: 'lib', basePath: '/biblioteca/' });
+      expect(storage.mode).toBe('github');
+      expect(storage.loadedLibrary.items).toEqual([]);
+      expect(storage.libraryUrl).toBe('https://github.com/eu/lib/tree/main/biblioteca');
+      expect(files.has('biblioteca/library.json')).toBe(true);
+
+      const bytes = new Uint8Array([37, 80, 68, 70, 45, 49]); // %PDF-1
+      const file = new File([bytes], 'Artigo Atenção.pdf', { type: 'application/pdf' });
+      const att = await storage.uploadPdf(file);
+      expect(att.repoPath).toMatch(/^biblioteca\/attachments\/artigo-atencao-[a-z0-9]+\.pdf$/);
+      expect(att.fileId).toBeTruthy();
+      expect(att.webViewLink).toContain('https://github.com/eu/lib/blob/main/biblioteca/attachments/');
+      expect(files.has(att.repoPath!)).toBe(true);
+      expect(att.size).toBe(6);
+
+      const blob = await storage.getAttachmentBlob(att);
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+
+      const lib = { ...storage.loadedLibrary, revision: 1, items: [baseItem({ id: 'a1', attachments: [att] })] };
+      await storage.save(lib);
+      const savedSha = storage.librarySha;
+      const saved = JSON.parse(new TextDecoder().decode(base64ToBytes(files.get('biblioteca/library.json')!.base64)));
+      expect(saved.items).toHaveLength(1);
+      expect(saved.items[0].attachments[0].repoPath).toBe(att.repoPath);
+      expect(savedSha).toBe(files.get('biblioteca/library.json')!.sha);
+
+      // Outro dispositivo salvou: o sha remoto mudou → conflito.
+      files.get('biblioteca/library.json')!.sha = 'remote-sha';
+      await expect(storage.save({ ...lib, revision: 2 })).rejects.toBeInstanceOf(ConflictError);
+      expect(storage.librarySha).toBe(savedSha);
+
+      // Recarregar rebaixa o sha e devolve o que está no repositório.
+      const reloaded = await storage.reload();
+      expect(reloaded.items).toHaveLength(1);
+      expect(storage.librarySha).toBe('remote-sha');
+
+      // Sobrescrever (force) reenvia com o sha atual.
+      await storage.save({ ...lib, revision: 3 }, { force: true });
+      expect(storage.librarySha).not.toBe('remote-sha');
+
+      // Exclusão com sha desatualizado: busca o sha atual e tenta de novo.
+      files.get(att.repoPath!)!.sha = 'novo-sha';
+      await storage.deleteAttachment(att);
+      expect(files.has(att.repoPath!)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('dá mensagens claras para token inválido, branch inexistente e repositório sem permissão', async () => {
+    const { fetchMock, files } = makeGitHubMock();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(GitHubStorage.connect({ token: 'errado', owner: 'eu', repo: 'lib' })).rejects.toThrow(/inválido ou expirado/);
+      await expect(GitHubStorage.connect({ token: 'tok', owner: 'eu', repo: 'lib', branch: 'nao-existe' })).rejects.toThrow(/não existe/);
+      // library.json já existente e grande (>1 MB): conteúdo vem vazio e o app busca o blob pelo sha.
+      const big = { version: 1, revision: 9, updatedAt: '2026-01-01T00:00:00.000Z', items: [] as unknown[] };
+      files.set('library.json', { base64: bytesToBase64(new TextEncoder().encode(JSON.stringify(big))), sha: 'big-sha' });
+      const okFetch = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input: any, init: any = {}) => {
+        const url = new URL(String(input));
+        const headers = new Headers(init.headers || {});
+        if (url.pathname === '/repos/eu/lib/contents/library.json' && String(init.method || 'GET') === 'GET') {
+          return new Response(JSON.stringify({ sha: 'big-sha', path: 'library.json', content: '', encoding: 'none', size: 2_000_000 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return okFetch(input, init);
+      });
+      const storage = await GitHubStorage.connect({ token: 'tok', owner: 'eu', repo: 'lib' });
+      expect(storage.loadedLibrary.revision).toBe(9);
+      expect(storage.librarySha).toBe('big-sha');
     } finally {
       vi.unstubAllGlobals();
     }

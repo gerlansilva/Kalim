@@ -1,163 +1,118 @@
 # LitSpace Drive
 
-Biblioteca acadêmica estilo Zotero que vive no **Google Drive**, enriquece os metadados que o Zotero não exporta e exporta no formato que o **LitSpace / SpaceCite** lê.
+Biblioteca acadêmica estilo Zotero que guarda a biblioteca em um **repositório GitHub**, enriquece os metadados que o Zotero não exporta e exporta no formato que o **LitSpace / SpaceCite** lê.
 
-Aplicação web estática (React + Vite), sem backend e sem segredo de cliente: toda a comunicação com o Google Drive, Crossref e OpenAlex acontece no navegador.
+Aplicação web estática (React + Vite), sem backend: toda a comunicação com o GitHub, Crossref, Europe PMC e OpenAlex acontece no navegador.
 
 ## O que o app faz
 
-- **Biblioteca no Drive:** cria a pasta `LitSpace Drive/` (nome configurável) com
-  - `library.json` — manifesto com itens, autores, resumo, palavras-chave, tags, notas, anexos e metadados enriquecidos;
-  - `attachments/` — PDFs enviados (upload simples até 4,5 MB; resumable acima disso).
-- **Exclusão que reflete no Drive:** ao excluir um item (ou remover um anexo), o app primeiro remove o arquivo do Drive e depois atualiza `library.json`. O modal de exclusão oferece:
-  - **Mover para a lixeira do Drive** (padrão, recuperável por 30 dias);
-  - **Excluir permanentemente do Drive** (`files.delete`, sem lixeira).
-  Se a remoção no Drive falhar, o item não é removido da biblioteca.
-- **Enriquecimento (Crossref + OpenAlex):** preenche justamente o que costuma faltar nas exportações do Zotero:
-  - referências citadas (`References`) prontas para análise de cocitação;
-  - contagem de citações (`Cited by` / `cited_by_count`);
-  - palavras-chave indexadas (`Index Keywords`) e conceitos;
-  - tópicos, áreas (`Subject area`) e categorias;
-  - vínculos institucionais, instituições e países;
-  - acesso aberto (`OA status`, URL e PDF);
-  - resumo, idioma, ISSN, editora, tipo e ano quando ausentes.
-- **Entrada de dados:**
-  - DOI (um ou vários, um por linha; aceita URL `doi.org`);
-  - busca por título/autor/tema (OpenAlex com fallback Crossref);
-  - upload de PDF com extração de DOI das duas primeiras páginas (se o DOI já existir, o PDF é anexado ao item existente);
-  - importação de exportações do Zotero: **BibTeX**, **RIS** e **CSL JSON**, com deduplicação por DOI / OpenAlex ID / título+ano.
-- **Exportação para o LitSpace / SpaceCite** (e Zotero):
-  - **CSV (LitSpace / SpaceCite)** — compatível com o parser de CSV da Scopus do SpaceCite, com as colunas `Authors`, `Author Full Names`, `Title`, `Year`, `Source title`, `Volume`, `Issue`, `Page start`, `Page end`, `DOI`, `Link`, `EID`, `Cited by`, `Abstract`, `Author Keywords`, `Index Keywords`, `Subject area`, `Affiliations`, `Document Type`, `Language of Original Document`, `References`, além de colunas extras (`Open Access`, `OA URL`, `OpenAlex ID`, `Concepts`, `Topics`, `Countries`, `Institutions`, `Tags`, `Notes`);
-  - **JSON (LitSpace)** — `litspace-library-v1`, com referências, obras referenciadas, conceitos, OA e links dos PDFs;
-  - **BibTeX**, **RIS** e **CSL JSON** — para reimportar no Zotero/Litmaps.
-- **Conflitos de edição:** antes de salvar, o app compara o `modifiedTime` remoto do `library.json`. Se outro dispositivo/aba salvou antes, aparece um modal para **recarregar do Drive** ou **sobrescrever**.
-- **Leitor de PDF com marcações:** clique no nome de um anexo para abrir o PDF dentro do app (pdf.js). Selecione um trecho para **destacar, sublinhar ou tachar** (5 cores), clique numa marcação para ir à página e adicione **notas**. As marcações ficam no `item.annotations` do `library.json`, então acompanham a biblioteca no Drive e aparecem na contagem de cada anexo. O leitor tem navegação por página, zoom, ajuste à tela, atalhos (←/→ e Esc) e, conectado ao Drive, atalho para abrir o arquivo no Google Drive. A ideia de estilos de marcação foi inspirada no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
-- **Modo local (demonstração):** sem Client ID configurado, o app funciona com uma biblioteca de exemplo salva no `localStorage` — inclui busca, enriquecimento, PDF e exportação. Nada é enviado ao Drive; no modo local os PDFs enviados ficam no IndexedDB do navegador (chave `litspace-drive-demo-files`), e “Restaurar biblioteca de exemplo” também limpa esses arquivos.
+- **Biblioteca no GitHub:** lê e grava `library.json` na branch escolhida (raiz ou pasta opcional), com os PDFs em `attachments/`. Cada salvamento vira um commit.
+- **Exclusão refletida no repositório:** remover um item ou anexo apaga o PDF via Contents API e atualiza `library.json` em um novo commit. O histórico do Git preserva as versões anteriores. Se a remoção do arquivo falhar, o item não é removido da biblioteca.
+- **Conflitos de edição:** a gravação usa o `sha` do blob de `library.json`. Se outro dispositivo/aba fez commit antes, o app abre o modal de conflito: **Recarregar do GitHub** (descarta o rascunho local) ou **Sobrescrever no GitHub**.
+- **Enriquecimento com fontes reais (sem campos de IA do OpenAlex):**
+  - **Crossref** (metadados depositados pela editora): título, autores, veículo, ano, volume, páginas, DOI, idioma, editora, tipo, resumo (`abstract`), áreas (`subject`), referências citadas (`reference`) e contagem de citações;
+  - **Europe PMC** (PubMed/PMC, pelo DOI): resumo quando a Crossref não traz, palavras-chave do autor (`keywordList`) e descritores MeSH (exibidos como palavras-chave indexadas);
+  - **OpenAlex**, apenas campos objetivos: contagem de citações, acesso aberto, URLs de PDF, vínculos institucionais/instituições/países, IDs de obras referenciadas (para montar `References` quando a Crossref não fornece a lista) e retratação.
+  - O OpenAlex **não** é usado para `abstract_inverted_index`, `keywords`, `concepts`, `topics` nem `primary_topic` — nesses campos o OpenAlex usa modelos de IA. O resumo só vem da Crossref, do Europe PMC, de importação (Zotero) ou de edição manual; a origem fica em `abstractSource`.
+- **Entrada de dados:** DOI (um ou vários), busca por título/autor/tema, upload de PDF com extração de DOI das duas primeiras páginas (se o DOI já existir, anexa ao item existente) e importação de BibTeX, RIS e CSL JSON do Zotero com deduplicação.
+- **Exportação:**
+  - **CSV (LitSpace / SpaceCite)** — compatível com o parser de CSV da Scopus do SpaceCite, com `Authors`, `Title`, `Year`, `Source title`, `DOI`, `Cited by`, `Abstract`, `Author Keywords`, `Index Keywords`, `Subject area`, `Affiliations`, `References` e colunas extras (`Open Access`, `OpenAlex ID`, `Countries`, `Institutions`, `Tags`, `Notes`);
+  - **JSON (LitSpace)** — `litspace-library-v1`;
+  - **BibTeX**, **RIS** e **CSL JSON**.
+- **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
+- **Modo local (demonstração):** sem conectar o GitHub, a biblioteca fica no `localStorage` e os PDFs no IndexedDB (`litspace-drive-demo-files`). “Restaurar exemplos” limpa ambos.
 
-## Validação com o SpaceCite
+## Conectar o GitHub
 
-O CSV gerado foi lido pelo parser real do SpaceCite (`spacecite-core`, exemplo `inspect`):
+1. Crie um repositório (vazio não: faça um commit inicial, ex.: um README) e escolha a branch, por exemplo `main`.
+2. Crie um token pessoal em <https://github.com/settings/personal-access-tokens/new>:
+   - **Fine-grained token**: em *Repository access* escolha o repositório da biblioteca; em *Permissions → Repository permissions* dê **Contents: Read and write**.
+   - Ou **token clássico** com escopo `repo` (necessário para repositórios privados).
+3. No app, abra **Configurações**, informe owner, repositório, branch, pasta opcional, o token e salve. Depois clique em **Conectar GitHub**.
+4. Na primeira conexão o app cria `library.json` (e `attachments/` quando o primeiro PDF é enviado).
 
-- 5 registros lidos, sem avisos;
-- item enriquecido: `refs=69`, `kw=2` (autor) + indexadas, `addr` e `cat` preenchidos;
-- referências interpretadas como `autor | ano | fonte` (ex.: `Acedo | 2006 | Journal of Management Studies`).
-
-## Configurar o Google Drive (uma vez)
-
-1. Acesse <https://console.cloud.google.com/> e crie (ou selecione) um projeto.
-2. Em **APIs e serviços → Biblioteca**, ative a **Google Drive API**.
-3. Em **APIs e serviços → Tela de consentimento OAuth**:
-   - tipo **External**; em modo **Testing**, adicione seu e-mail em **Usuários de teste**;
-   - escopos: não precisa adicionar manualmente (o app pede `drive.file`).
-4. Em **APIs e serviços → Credenciais → Criar credenciais → ID do cliente OAuth**:
-   - tipo **Aplicativo da Web**;
-   - **Origens JavaScript autorizadas**: `http://localhost:5173` (dev) e a URL onde for publicado (ex.: `https://seu-app.pages.dev`);
-   - não precisa de segredo nem de URI de redirecionamento.
-5. Copie o Client ID e faça uma das opções:
-   - crie `.env` com `VITE_GOOGLE_CLIENT_ID=seu-client-id.apps.googleusercontent.com`; ou
-   - cole o Client ID no próprio app em **Configurações**.
-
-O escopo usado é `https://www.googleapis.com/auth/drive.file`: o app só enxerga e gerencia arquivos/pastas que ele mesmo criou (ou que o usuário abrir pelo Google Picker). Tokens ficam apenas na memória da aba; ao recarregar a página, basta clicar em **Conectar Google Drive** novamente.
+O token fica salvo no `localStorage` deste navegador (chave `lsd_settings_v1`), como no modo “lembrar sessão” de ferramentas web. Use um token fine-grained restrito ao repositório da biblioteca e revogue-o em <https://github.com/settings/tokens> se necessário.
 
 ## Rodar
 
 ```bash
 npm install
-cp .env.example .env   # preencha VITE_GOOGLE_CLIENT_ID (opcional para testar em modo local)
 npm run dev            # http://localhost:5173
 ```
 
-Build de produção:
-
-```bash
-npm run build          # gera dist/ estático
-npm run preview
-```
-
-Testes:
+Build e testes:
 
 ```bash
 npm test
+npm run build
+npm run preview
 ```
 
-O `dist/` pode ser publicado em Cloudflare Pages, Netlify, Vercel ou GitHub Pages. Depois adicione a URL publicada nas **Origens JavaScript autorizadas** do Client ID.
+Não há variável de ambiente obrigatória. `VITE_BASE` só é necessário para publicar em subcaminho diferente de `/<nome-do-repositorio>/`.
 
-## Publicar no GitHub Pages (para outras pessoas usarem)
+## Publicar no GitHub Pages
 
-O app é 100% estático, então o GitHub Pages serve bem: cada pessoa que abrir o site conecta **o próprio Google Drive** e tem a própria biblioteca (não há banco compartilhado). O repositório já inclui o workflow `.github/workflows/deploy.yml`, que roda testes, faz build com `base` correto (`/<nome-do-repo>/`) e publica o `dist/` a cada push na branch `main`.
+O repositório já inclui `.github/workflows/deploy.yml`, que roda testes, faz o build com `VITE_BASE=/<nome-do-repo>/` e publica `dist/` a cada push na `main`. Basta em **Settings → Pages → Build and deployment** escolher **Source: GitHub Actions**. A versão pública está em <https://gerlansilva.github.io/litspace-drive/>.
 
-1. Crie o repositório no GitHub (pode ser público) e envie o código para a branch `main`.
-2. Em **Settings → Pages → Build and deployment**, escolha **Source: GitHub Actions**.
-3. (Opcional) Em **Settings → Secrets and variables → Actions → Variables**, crie a variável `VITE_GOOGLE_CLIENT_ID` com o Client ID público. Sem ela, cada usuário pode colar o próprio Client ID em Configurações, mas o normal é o app já vir com o seu.
-4. Em **Google Cloud → Credenciais → seu OAuth Client**, adicione a origem publicada, ex.: `https://SEU-USUARIO.github.io`.
-5. Para uso por terceiros, publique o app OAuth (tire de **Testing**). Enquanto estiver em Testing, só até 100 usuários de teste conseguem entrar; com `drive.file` (escopo sensível), o Google pode exigir verificação do app para exibir a tela de consentimento sem aviso.
-
-Alternativa: conectar o mesmo repositório ao **Cloudflare Pages** ou **Netlify** (build `npm run build`, saída `dist`) — a URL fica na raiz e não precisa de `VITE_BASE` nem de workflow.
-
-### Limite importante sobre "outras pessoas"
-
-Cada usuário tem a biblioteca dele no Drive dele. Se a ideia for uma **biblioteca compartilhada** (um grupo lendo e editando a mesma pasta no Drive), o desenho atual não atende: `drive.file` só enxerga arquivos criados pelo próprio app no Drive de quem conectou. Para isso seria necessário um backend com service account/credenciais da organização apontando para uma pasta compartilhada (ou escopo mais amplo do Drive + Google Picker), com controle de acesso próprio. Vale decidir se o objetivo é "cada um com a sua biblioteca" (GitHub Pages resolve) ou "biblioteca do laboratório" (precisa desse ajuste).
+Cada pessoa que abrir o site conecta **o próprio repositório GitHub** (ou o mesmo repositório, se for colaboradora). Para uma biblioteca compartilhada, adicione as pessoas como colaboradoras do repositório; o controle de concorrência evita sobrescritas silenciosas, mas não há fusão automática de edições simultâneas.
 
 ## Estrutura do projeto
 
 ```
 src/
-  App.tsx                 estado da biblioteca, Drive, enriquecimento, exclusão, exportação
+  App.tsx                 estado da biblioteca, GitHub, enriquecimento, exclusão, exportação
   types.ts                Item, Library, Attachment, Settings, ConflictError
   lib/
-    auth.ts               Google Identity Services (token OAuth, escopo drive.file)
-    storage.ts            DemoStorage (localStorage) e DriveStorage (Drive REST API v3)
-    enrich.ts             busca + mescla de metadados (Crossref + OpenAlex) e resolução de referências
-    openalex.ts           API OpenAlex
+    storage.ts            DemoStorage (localStorage/IndexedDB) e GitHubStorage (GitHub REST API v3)
+    enrich.ts             busca + mescla de metadados (Crossref + Europe PMC + OpenAlex)
     crossref.ts           API Crossref
+    europepmc.ts          API Europe PMC (resumo e palavras-chave reais)
+    openalex.ts           API OpenAlex (somente campos objetivos)
     bibtex.ts / ris.ts / csl.ts   parsers e exporters Zotero-compatíveis
     importers.ts          detecção de formato, deduplicação
-    exporters.ts          CSV Scopus/LitSpace, JSON LitSpace e utilitários de download
+    exporters.ts          CSV Scopus/LitSpace, JSON LitSpace e downloads
     pdf.ts / pdfjs.ts     extração de texto/DOI e configuração do worker do pdf.js
-    util.ts               normalização de DOI, autores, anos, HTML, entidades etc.
+    util.ts               normalização de DOI, autores, anos, HTML etc.
   components/
     AddModal.tsx          DOI, título, PDF, importar Zotero
     ItemDetail.tsx        edição, metadados enriquecidos, anexos, exclusão
-    PdfViewer.tsx         leitor de PDF com destaque, sublinhado, tachado e notas
+    PdfViewer.tsx         leitor de PDF com marcações e notas
     Modals.tsx            excluir, exportar, configurações, conflito
-tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento local
+tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento
 ```
 
-## Modelo de dados no Drive
+## Modelo de dados no repositório
 
 ```
-LitSpace Drive/
+<repo>/<pasta opcional>/
 ├── library.json      { version: 1, revision, updatedAt, items: Item[] }
 └── attachments/
-    ├── artigo-1.pdf  (upload via API; webViewLink salvo no Item)
+    ├── artigo-x8f2k1a9.pdf
     └── ...
 ```
 
-O `library.json` guarda também o que foi enriquecido (`enrichedAt`, `enrichmentSources`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `concepts`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações dos PDFs (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados de 0 a 1). No modo local tudo isso fica em `localStorage` na chave `litspace-drive-demo-v1`, e os bytes dos PDFs ficam no IndexedDB `litspace-drive-demo-files`. Bibliotecas antigas sem `annotations` são normalizadas ao carregar.
+`library.json` guarda também o enriquecimento (`enrichedAt`, `enrichmentSources`, `abstractSource`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados). Bibliotecas antigas sem `annotations` são normalizadas ao carregar. O `Attachment` guarda `repoPath` (caminho do PDF no repositório), `fileId` (sha do blob) e `webViewLink`.
 
 ### Como as referências citadas são obtidas
 
-1. Se a Crossref retorna `reference` (lista depositada pela editora), as referências são montadas a partir dela, priorizando o texto `unstructured`.
-2. Caso contrário, o app pega `referenced_works` do OpenAlex e resolve os metadados das obras citadas em lotes de 50 IDs (`/works?filter=openalex_id:...`), formatando no padrão de referência da Scopus aceito pelo parser do SpaceCite: `AUTOR, Título, Fonte, Ano, Volume, Páginas`.
-3. O número máximo de obras citadas resolvidas é configurável em **Configurações → Máx. referências** (padrão 50; 0 desativa).
+1. Se a Crossref retorna `reference` (lista depositada pela editora), as referências são montadas a partir dela.
+2. Caso contrário, o app usa `referenced_works` do OpenAlex e resolve os metadados em lotes de 50 IDs, formatando no padrão `AUTOR, Título, Fonte, Ano, Volume, Páginas`.
+3. O máximo é configurável em **Configurações → Máx. referências** (padrão 50; 0 desativa).
 
 ## Limitações conhecidas
 
-- O Drive não é banco de dados: o controle de concorrência é otimista (comparação de `modifiedTime` + modal de conflito), não fusão automática de edições simultâneas.
-- O `drive.file` não acessa arquivos que já estavam no Drive sem serem criados pelo app.
-- Contagem de citações, referências e conceitos dependem da cobertura do OpenAlex/Crossref e podem variar em relação à Scopus/WoS.
-- Referências via OpenAlex são limitadas pelo parâmetro `Máx. referências`; a formatação usa o primeiro autor, título, fonte, ano, volume e páginas.
-- Sem gerenciamento de coleções hierárquicas ou sincronização bidirecional com o Zotero desktop (o fluxo é importar/exportar). O Zotero não importa as marcações do PDF feitas aqui; elas ficam no `library.json` e no JSON do LitSpace.
-- As marcações são posicionadas por coordenadas normalizadas por página; PDFs com rotação de página incomum podem desalinhar o realce.
-- A busca é feita sobre o `library.json` local em memória, não no conteúdo dos PDFs nem das marcações.
-- O leitor não pesquisa texto dentro do PDF, não traduz e não desenha formas (o Cite desktop tem esses recursos); aqui o foco é destacar/sublinhar/tachar e anotar.
-- O upload resumable depende de o navegador expor o cabeçalho `Location`; se não expuser, o app pede um PDF menor que 4,5 MB.
-- O token do Google fica só na memória da aba (não é persistido); após recarregar, reconecte-se.
-- Crossref/OpenAlex são chamados direto do navegador; para uso intenso, configure o e-mail no *polite pool* em Configurações.
+- A API de Contents do GitHub aceita arquivos de até 1 MB via JSON base64; o `library.json` precisa caber nesse limite. O upload de PDF usa o mesmo endpoint e por isso tem limite de **25 MB por PDF** (o app mostra erro claro acima disso).
+- Controle de concorrência otimista por `sha`, sem fusão automática. Se o `library.json` tiver edições simultâneas, use o modal de conflito.
+- Páginas de editoras geralmente bloqueiam leitura direta do navegador (CORS); por isso resumo/palavras-chave vêm da Crossref e do Europe PMC, do PDF (via importação/leitura) ou de edição manual.
+- Cobertura de resumo/palavras-chave depende de a editora depositar o resumo na Crossref ou de o artigo estar indexado no PubMed/Europe PMC (mais forte em saúde e ciências da vida).
+- Referências via OpenAlex dependem de `Máx. referências`.
+- As marcações do PDF ficam no `library.json`; o Zotero não as importa. Não há coleções hierárquicas nem sincronização bidirecional com o Zotero desktop.
+- A busca é sobre o `library.json` em memória, não no texto dos PDFs.
+- O token fica no `localStorage`; quem tiver acesso ao navegador/perfil consegue lê-lo. Prefira token fine-grained com acesso apenas ao repositório da biblioteca e revogue quando não usar.
 
 ## Privacidade e segurança
 
-- Nenhum servidor intermediário: metadados vão do navegador direto para Google Drive, Crossref e OpenAlex.
-- Sem `client_secret` no frontend.
-- O app só cria/altera arquivos dentro da pasta que ele mesmo criou (`drive.file`).
-- No modo local, nada sai do navegador (exceto as consultas públicas ao Crossref/OpenAlex quando você enriquece).
+- Sem servidor intermediário: os dados vão do navegador direto para `api.github.com`, Crossref, Europe PMC e OpenAlex.
+- O token nunca é gravado no repositório: fica apenas no `localStorage` do navegador.
+- No modo local, nada é enviado ao GitHub (apenas as consultas públicas de enriquecimento quando acionadas).
+- A biblioteca em repositório público é legível por qualquer pessoa; para dados privados, use repositório privado.

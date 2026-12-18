@@ -8,7 +8,6 @@ import { ItemDetail } from './components/ItemDetail';
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
 const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
-import { forgetGoogleConsent, loadGis, requestDriveToken } from './lib/auth';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
   EXPORT_LABELS,
@@ -18,7 +17,7 @@ import {
   type ExportFormat,
 } from './lib/exporters';
 import { findDuplicate, parseImportText } from './lib/importers';
-import { DemoStorage, DriveStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
+import { DemoStorage, GitHubStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
 import {
   authorFamily,
   extractDoisFromText,
@@ -33,13 +32,15 @@ import {
 } from './lib/util';
 
 const SETTINGS_KEY = 'lsd_settings_v1';
-const DEFAULT_FOLDER = 'LitSpace Drive';
 
 function loadSettings(): Settings {
   const defaults: Settings = {
-    clientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '',
+    githubToken: '',
+    githubOwner: '',
+    githubRepo: '',
+    githubBranch: 'main',
+    githubPath: '',
     mailto: '',
-    folderName: DEFAULT_FOLDER,
     refLimit: 50,
   };
   try {
@@ -47,9 +48,12 @@ function loadSettings(): Settings {
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
-        clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : defaults.clientId,
+        githubToken: typeof parsed.githubToken === 'string' ? parsed.githubToken : '',
+        githubOwner: typeof parsed.githubOwner === 'string' ? parsed.githubOwner : '',
+        githubRepo: typeof parsed.githubRepo === 'string' ? parsed.githubRepo : '',
+        githubBranch: typeof parsed.githubBranch === 'string' && parsed.githubBranch.trim() ? parsed.githubBranch : 'main',
+        githubPath: typeof parsed.githubPath === 'string' ? parsed.githubPath : '',
         mailto: typeof parsed.mailto === 'string' ? parsed.mailto : '',
-        folderName: typeof parsed.folderName === 'string' && parsed.folderName ? parsed.folderName : DEFAULT_FOLDER,
         refLimit: typeof parsed.refLimit === 'number' ? parsed.refLimit : 50,
       };
     }
@@ -85,8 +89,8 @@ export default function App() {
   const [library, setLibrary] = useState<Library>(emptyLibrary);
   const libraryRef = useRef(library);
   const storageRef = useRef<StorageAdapter | null>(null);
-  const [mode, setMode] = useState<'demo' | 'drive'>('demo');
-  const [driveUrl, setDriveUrl] = useState('');
+  const [mode, setMode] = useState<'demo' | 'github'>('demo');
+  const [repoUrl, setRepoUrl] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -103,6 +107,7 @@ export default function App() {
   const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
   const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string } | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [conflict, setConflict] = useState<{ next: Library } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -121,7 +126,6 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    loadGis().catch(() => undefined);
     const demo = new DemoStorage();
     storageRef.current = demo;
     demo.load().then((lib) => {
@@ -194,62 +198,68 @@ export default function App() {
     return { mailto: s.mailto, refLimit: s.refLimit };
   }, []);
 
-  /* --------------------------------- Drive --------------------------------- */
+  /* --------------------------------- GitHub --------------------------------- */
 
-  const connectDrive = useCallback(async () => {
+  const connectGitHub = useCallback(async () => {
     const s = settingsRef.current;
-    if (!s.clientId) {
+    const owner = s.githubOwner.trim();
+    const repo = s.githubRepo.trim();
+    if (!s.githubToken.trim() || !owner || !repo) {
       setModal('settings');
-      toast('info', 'Informe o Client ID OAuth do Google para conectar ao Drive.');
+      toast('info', 'Informe o token e o repositório do GitHub em Configurações para conectar.');
       return;
     }
     if (connecting || busyRef.current) return;
     setConnecting(true);
     try {
-      const adapter = await DriveStorage.connect({
-        getToken: (silent) => requestDriveToken(s.clientId, silent),
-        folderName: s.folderName,
+      const adapter = await GitHubStorage.connect({
+        token: s.githubToken,
+        owner,
+        repo,
+        branch: s.githubBranch,
+        basePath: s.githubPath,
       });
       storageRef.current = adapter;
-      setDriveUrl(adapter.libraryUrl || '');
-      setMode('drive');
+      setRepoUrl(adapter.libraryUrl || '');
+      setMode('github');
       setLibraryBoth(adapter.loadedLibrary);
       setSelectedId(null);
       setFilter('all');
       setQuery('');
-      toast('success', `Conectado ao Google Drive · pasta “${s.folderName}”`);
+      const where = s.githubPath.trim() ? ` · ${s.githubPath.trim().replace(/^\/+|\/+$/g, '')}` : '';
+      toast('success', `Conectado ao GitHub · ${owner}/${repo}${where}`);
     } catch (e) {
-      toast('error', e instanceof Error ? e.message : 'Falha ao conectar ao Google Drive.');
+      toast('error', e instanceof Error ? e.message : 'Falha ao conectar ao GitHub.');
     } finally {
       setConnecting(false);
     }
   }, [connecting, setLibraryBoth, toast]);
 
-  const disconnectDrive = useCallback(async () => {
+  const disconnectGitHub = useCallback(async () => {
     const demo = new DemoStorage();
     const lib = await demo.load();
     storageRef.current = demo;
     setMode('demo');
-    setDriveUrl('');
+    setRepoUrl('');
     setLibraryBoth(lib);
     setSelectedId(null);
     setFilter('all');
-    forgetGoogleConsent();
     setModal(null);
-    toast('info', 'Desconectado do Google Drive. De volta ao modo local.');
+    toast('info', 'Desconectado do GitHub. De volta ao modo local. O token salvo continua em Configurações.');
   }, [setLibraryBoth, toast]);
 
-  const reloadFromDrive = useCallback(async () => {
+  const reloadFromGitHub = useCallback(async () => {
     const adapter = storageRef.current;
-    if (!(adapter instanceof DriveStorage)) return;
+    if (!(adapter instanceof GitHubStorage)) return;
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy('Recarregando do Drive…');
+    setBusy('Recarregando do GitHub…');
     try {
       const lib = await adapter.reload();
       setLibraryBoth(lib);
+      setReloadNonce((n) => n + 1);
       setConflict(null);
-      toast('info', 'Biblioteca recarregada do Drive.');
+      toast('info', 'Biblioteca recarregada do GitHub.');
     } catch (e) {
       toast('error', e instanceof Error ? e.message : 'Falha ao recarregar.');
     } finally {
@@ -294,10 +304,10 @@ export default function App() {
     async (item: Item) => {
       if (busyRef.current) return;
       busyRef.current = true;
-      setBusy('Consultando Crossref e OpenAlex…');
+      setBusy('Consultando Crossref, Europe PMC e OpenAlex…');
       try {
         const res = await enrichAndStore(item);
-        if (res) toast('success', 'Metadados atualizados com dados do Crossref/OpenAlex.');
+        if (res) toast('success', 'Metadados atualizados via Crossref, Europe PMC e OpenAlex.');
       } finally {
         busyRef.current = false;
         setBusy(null);
@@ -497,7 +507,7 @@ export default function App() {
             const doi = info.doi ? normalizeDoi(info.doi) || info.doi : '';
             const existing = doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null;
 
-            setBusy(`Enviando PDF ${i + 1}/${files.length} para o Drive…`);
+            setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
             const att = await adapter.uploadPdf(file);
 
             if (existing) {
@@ -657,7 +667,7 @@ export default function App() {
       setBusy(kind === 'item' ? 'Excluindo item…' : 'Removendo anexo…');
       try {
         for (const att of toDelete) {
-          setBusy(`Removendo do Drive: ${att.name}…`);
+          setBusy(`Removendo do GitHub: ${att.name}…`);
           await adapter.deleteAttachment(att, permanent);
         }
         let result: CommitResult = 'ok';
@@ -684,10 +694,8 @@ export default function App() {
           if (kind === 'item' && viewer?.itemId === item.id) setViewer(null);
           if (kind === 'attachment' && attachment && viewer?.attachmentId === attachment.id) setViewer(null);
           const where =
-            mode === 'drive' && toDelete.length
-              ? permanent
-                ? ' e anexo(s) excluído(s) permanentemente do Drive'
-                : ' e anexo(s) movido(s) para a lixeira do Drive'
+            mode === 'github' && toDelete.length
+              ? ' e anexo(s) removido(s) do repositório (o histórico do Git guarda as versões anteriores)'
               : mode === 'demo'
                 ? ' (modo local)'
                 : '';
@@ -826,7 +834,7 @@ export default function App() {
           <div className="logo">L</div>
           <div className="brand-text">
             <b>LitSpace Drive</b>
-            <span>biblioteca acadêmica no Google Drive</span>
+            <span>biblioteca acadêmica no GitHub</span>
           </div>
         </div>
 
@@ -847,16 +855,16 @@ export default function App() {
 
         <div className="topbar-right">
           {saving && <span className="saving-pill">Salvando…</span>}
-          {mode === 'drive' ? (
-            <a className="datachip" href={driveUrl} target="_blank" rel="noreferrer" title="Abrir pasta no Google Drive">
-              <i className="ok" /> Google Drive <small>· conectado</small>
+          {mode === 'github' ? (
+            <a className="datachip" href={repoUrl} target="_blank" rel="noreferrer" title="Abrir repositório no GitHub">
+              <i className="ok" /> GitHub <small>· {settings.githubOwner}/{settings.githubRepo}</small>
               <Icon name="external" size={12} />
             </a>
           ) : (
             <>
               <span className="datachip demo"><i className="amber" /> Modo local <small>· demonstração</small></span>
-              <button className="btn primary sm" onClick={connectDrive} disabled={connecting || !!busy}>
-                <Icon name="cloud" size={15} /> {connecting ? 'Conectando…' : 'Conectar Google Drive'}
+              <button className="btn primary sm" onClick={connectGitHub} disabled={connecting || !!busy}>
+                <Icon name="git" size={15} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
               </button>
             </>
           )}
@@ -871,8 +879,8 @@ export default function App() {
           <Icon name="info" size={15} />
           <span>
             Você está no <b>modo local</b>: os dados ficam apenas neste navegador, para testar o fluxo. Clique em{' '}
-            <b>Conectar Google Drive</b> para criar a pasta <code>{settings.folderName}</code> com <code>library.json</code> e{' '}
-            <code>attachments/</code> no seu Drive.
+            <b>Conectar GitHub</b> para guardar <code>library.json</code> e <code>attachments/</code> em um repositório seu
+            (configure token, repositório e branch em Configurações).
           </span>
         </div>
       )}
@@ -923,35 +931,35 @@ export default function App() {
             <ul className="enrich-list">
               <li>Referências citadas <em>References</em></li>
               <li>Contagem de citações <em>Cited by</em></li>
-              <li>Palavras-chave indexadas <em>Index Keywords</em></li>
-              <li>Conceitos, tópicos e áreas</li>
+              <li>Palavras-chave (Crossref, Europe PMC)</li>
+              <li>Resumo e áreas (Crossref, Europe PMC)</li>
+              <li>Referências citadas e citações</li>
               <li>Vínculos, instituições e países</li>
               <li>Acesso aberto e links de PDF</li>
-              <li>Resumo, quando falta</li>
             </ul>
             <p className="side-note">
-              O Zotero não exporta esses campos. O LitSpace Drive busca no Crossref + OpenAlex e exporta no formato que o
-              LitSpace/SpaceCite lê.
+              Sem campos gerados por IA. Exporta no formato que o LitSpace/SpaceCite lê.
             </p>
           </div>
 
           <div className="side-drive-card">
             <div className="side-drive-head">
-              <Icon name={mode === 'drive' ? 'cloud' : 'folder'} size={15} />
-              <b>{mode === 'drive' ? 'Pasta no Drive' : 'Armazenamento local'}</b>
+              <Icon name={mode === 'github' ? 'git' : 'folder'} size={15} />
+              <b>{mode === 'github' ? 'Repositório no GitHub' : 'Armazenamento local'}</b>
             </div>
-            {mode === 'drive' ? (
+            {mode === 'github' ? (
               <>
-                <a href={driveUrl} target="_blank" rel="noreferrer" className="side-drive-link">
-                  {settings.folderName}/ <Icon name="external" size={12} />
+                <a href={repoUrl} target="_blank" rel="noreferrer" className="side-drive-link">
+                  {settings.githubOwner}/{settings.githubRepo}
+                  {settings.githubPath.trim() ? `/${settings.githubPath.trim().replace(/^\/+|\/+$/g, '')}` : ''}/ <Icon name="external" size={12} />
                 </a>
-                <small>library.json · revisão {library.revision} · {library.items.length} itens</small>
+                <small>library.json · revisão {library.revision} · {library.items.length} itens · cada salvamento vira um commit</small>
               </>
             ) : (
               <>
-                <small>Dados neste navegador (localStorage). Nada é enviado ao Drive enquanto não conectar.</small>
-                <button className="btn sm block" onClick={connectDrive} disabled={connecting || !!busy} style={{ marginTop: 8 }}>
-                  {connecting ? 'Conectando…' : 'Conectar Google Drive'}
+                <small>Dados neste navegador (localStorage). Nada é enviado ao GitHub enquanto não conectar.</small>
+                <button className="btn sm block" onClick={connectGitHub} disabled={connecting || !!busy} style={{ marginTop: 8 }}>
+                  {connecting ? 'Conectando…' : 'Conectar GitHub'}
                 </button>
               </>
             )}
@@ -968,7 +976,7 @@ export default function App() {
               <button className="btn primary" onClick={() => setModal('add')} disabled={!ready || !!busy}>
                 <Icon name="plus" size={15} /> Adicionar
               </button>
-              <button className="btn" onClick={enrichPending} disabled={!ready || !!busy || counts.pending === 0} title="Buscar metadados no Crossref e OpenAlex para itens ainda não enriquecidos">
+              <button className="btn" onClick={enrichPending} disabled={!ready || !!busy || counts.pending === 0} title="Buscar metadados no Crossref, Europe PMC e OpenAlex para itens ainda não enriquecidos">
                 <Icon name="sparkles" size={15} /> Enriquecer pendentes{counts.pending ? ` (${counts.pending})` : ''}
               </button>
               <button className="btn" onClick={openExport} disabled={!ready || library.items.length === 0} title="Exportar para LitSpace, SpaceCite ou Zotero">
@@ -982,8 +990,8 @@ export default function App() {
               {query ? <>Busca: <b>{query}</b></> : 'Clique em um item para ver e editar os metadados completos.'}
             </span>
             <div className="list-controls">
-              {mode === 'drive' && (
-                <button className="link-btn" onClick={() => void reloadFromDrive()} disabled={!!busy || saving} title="Recarregar library.json do Drive">
+              {mode === 'github' && (
+                <button className="link-btn" onClick={() => void reloadFromGitHub()} disabled={!!busy || saving} title="Recarregar library.json do GitHub">
                   <Icon name="refresh" size={14} /> Recarregar
                 </button>
               )}
@@ -1084,6 +1092,7 @@ export default function App() {
 
         <ItemDetail
           item={selectedItem}
+          resetToken={reloadNonce}
           mode={mode}
           busy={!!busy}
           onSave={saveItem}
@@ -1121,10 +1130,10 @@ export default function App() {
         <SettingsModal
           settings={settings}
           mode={mode}
-          libraryUrl={driveUrl}
+          libraryUrl={repoUrl}
           onSave={saveSettings}
           onClose={() => setModal(null)}
-          onDisconnect={() => void disconnectDrive()}
+          onDisconnect={() => void disconnectGitHub()}
           onResetDemo={() => void resetDemo()}
         />
       )}
@@ -1152,7 +1161,7 @@ export default function App() {
       })()}
       {deleteTarget && (
         <DeleteModal
-          title={deleteTarget.kind === 'item' ? 'Excluir item da biblioteca e do Drive?' : 'Remover anexo do Google Drive?'}
+          title={deleteTarget.kind === 'item' ? 'Excluir item da biblioteca e do GitHub?' : 'Remover anexo do GitHub?'}
           itemTitle={deleteTarget.kind === 'item' ? deleteTarget.item.title : deleteTarget.attachment?.name || ''}
           attachments={deleteTarget.kind === 'item' ? deleteTarget.item.attachments : deleteTarget.attachment ? [deleteTarget.attachment] : []}
           mode={mode}
@@ -1164,12 +1173,12 @@ export default function App() {
       {conflict && (
         <ConflictModal
           onCancel={() => setConflict(null)}
-          onReload={() => void reloadFromDrive()}
+          onReload={() => void reloadFromGitHub()}
           onOverwrite={async () => {
             const r = await commit(() => conflict.next, { force: true });
             if (r === 'ok') {
               setConflict(null);
-              toast('success', 'Alteração salva no Drive.');
+              toast('success', 'Alteração salva no GitHub.');
             }
           }}
         />

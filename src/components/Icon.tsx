@@ -16,6 +16,7 @@ type IconName =
   | 'chevron'
   | 'book'
   | 'cloud'
+  | 'git'
   | 'alert'
   | 'info';
 
@@ -35,6 +36,7 @@ const PATHS: Record<IconName, string> = {
   chevron: 'm8 10 4 4 4-4',
   book: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Zm2 14a2 2 0 0 1 2-2h11',
   cloud: 'M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 .5 9H7Z',
+  git: 'M6 3v12M18 9a9 9 0 0 1-9 9M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   alert: 'M12 4 2.5 20h19L12 4Zm0 6v5m0 3h.01',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v5m0-8h.01',
 };

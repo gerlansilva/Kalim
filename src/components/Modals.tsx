@@ -10,22 +10,21 @@ interface DeleteModalProps {
   title: string;
   itemTitle: string;
   attachments: Attachment[];
-  mode: 'demo' | 'drive';
+  mode: 'demo' | 'github';
   kind: 'item' | 'attachment';
   onCancel: () => void;
   onConfirm: (permanent: boolean) => Promise<void> | void;
 }
 
 export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCancel, onConfirm }: DeleteModalProps) {
-  const driveFiles = attachments.filter((a) => a.fileId);
-  const [permanent, setPermanent] = useState(false);
   const [working, setWorking] = useState(false);
+  const repoFiles = attachments.filter((a) => a.repoPath);
 
   async function confirm() {
     if (working) return;
     setWorking(true);
     try {
-      await onConfirm(mode === 'drive' && driveFiles.length > 0 ? permanent : false);
+      await onConfirm(mode === 'github');
     } finally {
       setWorking(false);
     }
@@ -37,7 +36,13 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
         <div className="modal-head">
           <div>
             <h2>{title}</h2>
-            <p className="modal-sub">{kind === 'item' ? 'Esta ação também remove o anexo do Google Drive.' : 'O arquivo será removido do Google Drive.'}</p>
+            <p className="modal-sub">
+              {mode === 'github'
+                ? kind === 'item'
+                  ? 'Remove o item e os anexos do repositório.'
+                  : 'Remove o arquivo do repositório.'
+                : 'Modo local: mexe só neste navegador.'}
+            </p>
           </div>
           <button className="icon-btn" onClick={onCancel} disabled={working} aria-label="Fechar">
             <Icon name="x" />
@@ -48,8 +53,8 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
             <div className="danger-title">{itemTitle || '(sem título)'}</div>
             <p>
               {kind === 'item'
-                ? 'O item e todos os seus metadados serão retirados da biblioteca (library.json).'
-                : 'O anexo será retirado deste item.'}
+                ? 'O item e todos os seus metadados saem da biblioteca (library.json).'
+                : 'O anexo e suas marcações saem deste item.'}
             </p>
           </div>
 
@@ -65,41 +70,22 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
             </div>
           )}
 
-          {mode === 'drive' && driveFiles.length > 0 ? (
-            <div className="radio-group">
-              <label className={'radio-card' + (!permanent ? ' selected' : '')}>
-                <input type="radio" name="delete-mode" checked={!permanent} onChange={() => setPermanent(false)} />
-                <div>
-                  <b>Mover para a lixeira do Drive</b>
-                  <small>Recuperável por 30 dias na lixeira. O item some da biblioteca imediatamente.</small>
-                </div>
-              </label>
-              <label className={'radio-card danger' + (permanent ? ' selected' : '')}>
-                <input type="radio" name="delete-mode" checked={permanent} onChange={() => setPermanent(true)} />
-                <div>
-                  <b>Excluir permanentemente do Drive</b>
-                  <small>Apaga o arquivo de vez, sem passar pela lixeira. Não dá para desfazer.</small>
-                </div>
-              </label>
-            </div>
-          ) : (
-            <p className="hint">
-              {mode === 'demo'
-                ? 'Modo local: o item sai apenas deste navegador. Nenhum arquivo do Drive é tocado.'
-                : 'Este item não tem anexos no Drive; apenas o registro em library.json será removido.'}
-            </p>
-          )}
+          <p className="hint">
+            {mode === 'demo'
+              ? 'Nada sai deste navegador.'
+              : mode === 'github' && repoFiles.length > 0
+                ? 'Os PDFs são removidos em um novo commit. O histórico do Git continua com as versões anteriores.'
+                : 'Apenas o registro em library.json é atualizado em um novo commit.'}
+          </p>
 
           <div className="modal-actions">
             <button className="btn" onClick={onCancel} disabled={working}>Cancelar</button>
             <button className="btn danger" onClick={confirm} disabled={working}>
               {working
                 ? 'Excluindo…'
-                : mode === 'drive' && driveFiles.length > 0 && permanent
-                  ? kind === 'item' ? 'Excluir item e arquivos de vez' : 'Excluir do Drive permanentemente'
-                  : mode === 'drive' && driveFiles.length > 0
-                    ? kind === 'item' ? 'Excluir item e mover anexos p/ lixeira' : 'Mover para a lixeira do Drive'
-                    : 'Excluir'}
+                : mode === 'github' && repoFiles.length > 0
+                  ? kind === 'item' ? 'Excluir item e anexos' : 'Remover anexo'
+                  : 'Excluir'}
             </button>
           </div>
         </div>
@@ -123,11 +109,11 @@ interface ExportModalProps {
 
 export function ExportModal({ format, onFormat, scope, onScope, filteredCount, allCount, onCancel, onConfirm }: ExportModalProps) {
   const formats: Array<[ExportFormat, string]> = [
-    ['scopus-csv', 'Pronto para o LitSpace / SpaceCite: mesmo formato de CSV da Scopus, com References, Cited by, Author Keywords, Index Keywords, Abstract, Affiliations e colunas extras de enriquecimento.'],
-    ['litspace-json', 'JSON completo para o LitSpace: inclui referências citadas, conceitos, tópicos, países, instituições, OA e links dos PDFs no Drive.'],
-    ['bibtex', 'BibTeX para reimportar no Zotero ou Litmaps. Inclui abstract, keywords e campos extras (citedby, openalex, oaurl).'],
-    ['ris', 'RIS para Zotero, LitSpace ou outros gerenciadores.'],
-    ['csl-json', 'CSL JSON para Zotero (importação direta) e outros fluxos.'],
+    ['scopus-csv', 'CSV no padrão Scopus com References, Cited by, keywords, abstract e affiliations — lido pelo LitSpace/SpaceCite.'],
+    ['litspace-json', 'JSON completo: referências, conceitos, tópicos, países e links dos PDFs.'],
+    ['bibtex', 'Para reimportar no Zotero/Litmaps, com abstract, keywords e campos extras.'],
+    ['ris', 'Para Zotero, LitSpace e outros gerenciadores.'],
+    ['csl-json', 'Importação direta no Zotero.'],
   ];
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
@@ -135,7 +121,7 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
         <div className="modal-head">
           <div>
             <h2>Exportar biblioteca</h2>
-            <p className="modal-sub">O arquivo é baixado neste navegador. A biblioteca continua salva no Drive.</p>
+            <p className="modal-sub">O arquivo é baixado neste navegador. A biblioteca não é alterada.</p>
           </div>
           <button className="icon-btn" onClick={onCancel} aria-label="Fechar"><Icon name="x" /></button>
         </div>
@@ -146,7 +132,7 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
               <input type="radio" name="export-scope" checked={scope === 'filtered'} onChange={() => onScope('filtered')} />
               <div>
                 <b>Itens filtrados ({filteredCount})</b>
-                <small>Respeita a busca e os filtros ativos da barra lateral.</small>
+                <small>Respeita a busca e os filtros ativos.</small>
               </div>
             </label>
             <label className={'radio-card compact' + (scope === 'all' ? ' selected' : '')}>
@@ -187,12 +173,16 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
 
 interface SettingsModalProps {
   settings: Settings;
-  mode: 'demo' | 'drive';
+  mode: 'demo' | 'github';
   libraryUrl?: string;
   onSave: (s: Settings) => void;
   onClose: () => void;
   onDisconnect: () => void;
   onResetDemo: () => void;
+}
+
+function cleanPathInput(p: string): string {
+  return p.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/');
 }
 
 export function SettingsModal({ settings: initial, mode, libraryUrl, onSave, onClose, onDisconnect, onResetDemo }: SettingsModalProps) {
@@ -203,15 +193,30 @@ export function SettingsModal({ settings: initial, mode, libraryUrl, onSave, onC
     setDraft((d) => ({ ...d, [key]: value }));
   }
 
-  function save() {
-    onSave({
+  function normalized(): Settings {
+    let owner = draft.githubOwner.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/g, '');
+    let repo = draft.githubRepo.trim().replace(/\.git$/i, '').replace(/\/+$/g, '');
+    // Aceita "owner/repo" colado no campo de owner.
+    if (owner.includes('/') && !repo) {
+      const [o, ...rest] = owner.split('/');
+      owner = o;
+      repo = rest.join('/');
+    }
+    return {
       ...draft,
-      clientId: draft.clientId.trim(),
+      githubToken: draft.githubToken.trim(),
+      githubOwner: owner,
+      githubRepo: repo,
+      githubBranch: draft.githubBranch.trim() || 'main',
+      githubPath: cleanPathInput(draft.githubPath),
       mailto: draft.mailto.trim(),
-      folderName: draft.folderName.trim() || 'LitSpace Drive',
       refLimit: Math.max(0, Math.min(200, Number(draft.refLimit) || 0)),
-    });
+    };
   }
+
+  const path = cleanPathInput(draft.githubPath);
+  const prefix = path ? `${path}/` : '';
+  const repoLabel = draft.githubOwner.trim() && draft.githubRepo.trim() ? `${draft.githubOwner.trim()}/${draft.githubRepo.trim()}` : 'owner/repo';
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -219,27 +224,52 @@ export function SettingsModal({ settings: initial, mode, libraryUrl, onSave, onC
         <div className="modal-head">
           <div>
             <h2>Configurações</h2>
-            <p className="modal-sub">Conexão com o Google Drive e APIs de metadados.</p>
+            <p className="modal-sub">Repositório GitHub e APIs de metadados.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar"><Icon name="x" /></button>
         </div>
         <div className="modal-body">
-          <label className="field-label" htmlFor="s-client">Client ID OAuth do Google (tipo “Aplicativo da Web”)</label>
-          <input
-            id="s-client"
-            className="input mono"
-            placeholder="1234567890-abc.apps.googleusercontent.com"
-            value={draft.clientId}
-            onChange={(e) => set('clientId', e.target.value)}
-          />
+          <div className="field-label">Repositório GitHub</div>
+          <div className="field-row">
+            <div>
+              <label className="field-label" htmlFor="s-owner">Owner</label>
+              <input id="s-owner" className="input" placeholder="seu-usuario" value={draft.githubOwner} onChange={(e) => set('githubOwner', e.target.value)} autoComplete="off" />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="s-repo">Repositório</label>
+              <input id="s-repo" className="input" placeholder="minha-biblioteca" value={draft.githubRepo} onChange={(e) => set('githubRepo', e.target.value)} autoComplete="off" />
+            </div>
+          </div>
+          <div className="field-row">
+            <div style={{ maxWidth: 150 }}>
+              <label className="field-label" htmlFor="s-branch">Branch</label>
+              <input id="s-branch" className="input" placeholder="main" value={draft.githubBranch} onChange={(e) => set('githubBranch', e.target.value)} autoComplete="off" />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="s-path">Pasta no repositório (opcional)</label>
+              <input id="s-path" className="input" placeholder="ex.: biblioteca (vazio = raiz)" value={draft.githubPath} onChange={(e) => set('githubPath', e.target.value)} autoComplete="off" />
+            </div>
+          </div>
           <p className="hint">
-            Crie em Google Cloud → APIs e serviços → Credenciais. Ative a <b>Google Drive API</b>, configure a tela de
-            consentimento (External/Testing com seu e-mail) e autorize a origem <code>{typeof location !== 'undefined' ? location.origin : 'http://localhost:5173'}</code>.
-            O escopo usado é <code>drive.file</code> — o app só acessa os arquivos que ele mesmo cria.
+            Arquivos em <code>{repoLabel}/{prefix}library.json</code> e <code>{repoLabel}/{prefix}attachments/</code>. Cada salvamento vira um commit; o histórico do Git guarda as versões anteriores.
           </p>
 
-          <label className="field-label" htmlFor="s-folder">Nome da pasta no Google Drive</label>
-          <input id="s-folder" className="input" value={draft.folderName} onChange={(e) => set('folderName', e.target.value)} />
+          <label className="field-label" htmlFor="s-token">Token pessoal do GitHub</label>
+          <input
+            id="s-token"
+            className="input mono"
+            type="password"
+            placeholder="github_pat_… ou ghp_…"
+            value={draft.githubToken}
+            onChange={(e) => set('githubToken', e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <p className="hint">
+            Fine-grained: acesso ao repositório escolhido com <b>Contents: Read and write</b>. Token clássico: escopo <code>repo</code>.{' '}
+            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Criar token no GitHub <Icon name="external" size={11} /></a>
+            {' '}O token fica salvo apenas neste navegador.
+          </p>
 
           <div className="field-row">
             <div>
@@ -251,44 +281,37 @@ export function SettingsModal({ settings: initial, mode, libraryUrl, onSave, onC
               <input id="s-reflimit" className="input" type="number" min={0} max={200} value={draft.refLimit} onChange={(e) => set('refLimit', Number(e.target.value))} />
             </div>
           </div>
-          <p className="hint">
-            Referências: quando a Crossref não traz a lista de referências estruturada, o app resolve até esse número de obras
-            citadas no OpenAlex para montar a coluna <code>References</code>. Use 0 para desativar.
-          </p>
 
           <button className="link-btn" onClick={() => setShowAdvanced((v) => !v)}>
             <Icon name="chevron" size={14} style={{ transform: showAdvanced ? 'rotate(180deg)' : 'none' }} /> {showAdvanced ? 'Ocultar' : 'Mostrar'} detalhes técnicos
           </button>
           {showAdvanced && (
             <div className="note">
-              <b>Estrutura no Drive:</b> <code>{draft.folderName || 'LitSpace Drive'}/library.json</code> (manifesto da biblioteca) e{' '}
-              <code>{draft.folderName || 'LitSpace Drive'}/attachments/</code> (PDFs). Excluir um item no app atualiza o manifesto e
-              envia o anexo para a lixeira ou o apaga do Drive, conforme a opção escolhida. Nenhum token é salvo em disco; a sessão
-              fica apenas na memória desta aba.
+              <b>Estrutura:</b> <code>{prefix}library.json</code> (manifesto) e <code>{prefix}attachments/</code> (PDFs, até 25 MB cada). A gravação usa o <i>sha</i> do arquivo: se outro dispositivo salvou antes, o app abre o aviso de conflito. Ao excluir, o app remove o PDF em um commit e atualiza o manifesto.
               {libraryUrl && (
                 <>
-                  {' '}<a href={libraryUrl} target="_blank" rel="noreferrer">Abrir pasta no Drive <Icon name="external" size={12} /></a>
+                  {' '}<a href={libraryUrl} target="_blank" rel="noreferrer">Abrir no GitHub <Icon name="external" size={12} /></a>
                 </>
               )}
             </div>
           )}
 
           <div className="settings-status">
-            <span className={'status-dot ' + (mode === 'drive' ? 'green' : 'amber')} />
-            {mode === 'drive' ? 'Conectado ao Google Drive nesta sessão.' : 'Modo local (demonstração): os dados ficam neste navegador.'}
+            <span className={'status-dot ' + (mode === 'github' ? 'green' : 'amber')} />
+            {mode === 'github' ? `Conectado a ${repoLabel}.` : 'Modo local: os dados ficam neste navegador.'}
           </div>
 
           <div className="modal-actions spread">
             <div>
-              {mode === 'drive' ? (
-                <button className="btn danger-ghost" onClick={onDisconnect}>Desconectar do Drive</button>
+              {mode === 'github' ? (
+                <button className="btn danger-ghost" onClick={onDisconnect}>Desconectar do GitHub</button>
               ) : (
                 <button className="btn danger-ghost" onClick={onResetDemo}>Restaurar exemplos</button>
               )}
             </div>
             <div className="actions-right">
               <button className="btn" onClick={onClose}>Cancelar</button>
-              <button className="btn primary" onClick={save}>Salvar configurações</button>
+              <button className="btn primary" onClick={() => onSave(normalized())}>Salvar configurações</button>
             </div>
           </div>
         </div>
@@ -311,19 +334,18 @@ export function ConflictModal({ onReload, onOverwrite, onCancel }: ConflictModal
       <div className="modal modal-sm" role="alertdialog" aria-modal="true">
         <div className="modal-head">
           <div>
-            <h2>A biblioteca mudou no Drive</h2>
-            <p className="modal-sub">Outro dispositivo ou aba salvou <code>library.json</code> depois desta sessão.</p>
+            <h2>A biblioteca mudou no GitHub</h2>
+            <p className="modal-sub">Outro dispositivo ou aba fez um commit em <code>library.json</code> depois desta sessão.</p>
           </div>
         </div>
         <div className="modal-body">
           <p className="hint">
-            Recarregue para pegar a versão mais recente (descarta a alteração local pendente) ou sobrescreva o Drive com a
-            alteração feita aqui.
+            Recarregue para pegar a versão mais recente (descarta a alteração local pendente) ou sobrescreva com a alteração feita aqui.
           </p>
           <div className="modal-actions">
             <button className="btn" onClick={onCancel}>Cancelar</button>
-            <button className="btn" onClick={onReload}><Icon name="refresh" size={14} /> Recarregar do Drive</button>
-            <button className="btn danger" onClick={onOverwrite}>Sobrescrever o Drive</button>
+            <button className="btn" onClick={onReload}><Icon name="refresh" size={14} /> Recarregar do GitHub</button>
+            <button className="btn danger" onClick={onOverwrite}>Sobrescrever no GitHub</button>
           </div>
         </div>
       </div>

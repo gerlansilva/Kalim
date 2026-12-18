@@ -10,7 +10,7 @@ type Tab = 'doi' | 'title' | 'pdf' | 'import';
 
 interface AddModalProps {
   settings: Settings;
-  mode: 'demo' | 'drive';
+  mode: 'demo' | 'github';
   onClose: () => void;
   onAddDois: (input: string) => Promise<void>;
   onAddSearchResult: (r: SearchResult) => Promise<void>;
@@ -109,7 +109,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
         <div className="modal-head">
           <div>
             <h2>Adicionar à biblioteca</h2>
-            <p className="modal-sub">Tudo é salvo em <code>library.json</code> no Drive; PDFs vão para <code>attachments/</code>.</p>
+            <p className="modal-sub">Salvo em <code>library.json</code> e <code>attachments/</code> no repositório GitHub.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
@@ -219,7 +219,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
             >
               <Icon name="file" size={26} />
               <b>Arraste PDFs aqui ou clique para escolher</b>
-              <span>O arquivo é enviado para a pasta <code>attachments/</code> no Drive. O app tenta extrair o DOI das duas primeiras páginas e enriquecer o item automaticamente.</span>
+              <span>Enviado para <code>attachments/</code> no repositório. O app extrai o DOI das duas primeiras páginas e enriquece o item.</span>
             </div>
             <input
               ref={pdfInput}
@@ -234,7 +234,7 @@ export function AddModal({ settings, mode, onClose, onAddDois, onAddSearchResult
             />
             {mode === 'demo' && (
               <p className="hint">
-                <b>Modo local:</b> o PDF não sai do seu computador; só o nome do arquivo fica registrado como anexo. Conecte o Google Drive para enviar os arquivos.
+                <b>Modo local:</b> o PDF fica só neste navegador (IndexedDB). Conecte o GitHub para enviá-lo ao repositório.
               </p>
             )}
             <div className="modal-actions">

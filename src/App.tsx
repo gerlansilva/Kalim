@@ -31,7 +31,10 @@ import {
   matchesQuery,
   type FacetKey,
 } from './lib/search';
-import { DemoStorage, GitHubStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
+import { DemoStorage, DriveStorage, GitHubStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
+import { GITHUB_OAUTH_READY, GOOGLE_CLIENT_ID } from './config';
+import { finishGitHubLogin, startGitHubLogin } from './lib/ghoauth';
+import { googleProfile, googleSignOut, requestGoogleToken } from './lib/google';
 import {
   canonicalPdfName,
   extractDoisFromText,
@@ -100,8 +103,10 @@ export default function App() {
   const [library, setLibrary] = useState<Library>(emptyLibrary);
   const libraryRef = useRef(library);
   const storageRef = useRef<StorageAdapter | null>(null);
-  const [mode, setMode] = useState<'demo' | 'github'>('demo');
+  const [mode, setMode] = useState<'demo' | 'github' | 'drive'>('demo');
   const [repoUrl, setRepoUrl] = useState('');
+  const [driveEmail, setDriveEmail] = useState('');
+  const cloudName = mode === 'drive' ? 'Google Drive' : 'GitHub';
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [facets, setFacets] = useState<FacetKey[]>([]);
@@ -408,12 +413,85 @@ export default function App() {
     }
   }, [connectGitHub]);
 
+  const connectDrive = useCallback(async (silent = false): Promise<string | void> => {
+    if (busyRef.current) return;
+    setConnecting(true);
+    try {
+      const first = await requestGoogleToken(silent);
+      const prof = await googleProfile(first);
+      // token vencido (1 h): tenta renovar sem tela; se o navegador não deixar, abre a janelinha
+      const getToken = async () => {
+        try {
+          return await requestGoogleToken(true);
+        } catch {
+          return requestGoogleToken(false);
+        }
+      };
+      const adapter = await DriveStorage.connect(getToken);
+      storageRef.current = adapter;
+      try {
+        localStorage.setItem(AUTOCONNECT_KEY, 'drive');
+      } catch {
+        // ignora
+      }
+      setRepoUrl('');
+      setDriveEmail(prof.email);
+      setMode('drive');
+      setLibraryBoth(adapter.loadedLibrary);
+      setSelectedId(null);
+      setFacets([]);
+      setFolder(null);
+      setTagFilter(null);
+      setSelectedIds(new Set());
+      setQuery('');
+      setModal(null);
+      if (!silent) toast('success', `Conectado ao Google Drive${prof.email ? ' · ' + prof.email : ''}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Falha ao entrar com o Google.';
+      if (!silent) return msg;
+    } finally {
+      setConnecting(false);
+    }
+  }, [setLibraryBoth, toast]);
+
+  // Ao abrir: volta do GitHub (?code=…) ou reconecta ao Google sem tela
+  const loginInitRef = useRef(false);
+  useEffect(() => {
+    if (!ready || loginInitRef.current) return;
+    loginInitRef.current = true;
+    void (async () => {
+      try {
+        const tok = await finishGitHubLogin();
+        if (tok) {
+          const msg = await connectWithToken(tok);
+          if (msg) toast('error', msg);
+          return;
+        }
+      } catch (e) {
+        toast('error', e instanceof Error ? e.message : 'Falha ao entrar com o GitHub.');
+        return;
+      }
+      let auto = '';
+      try {
+        auto = localStorage.getItem(AUTOCONNECT_KEY) || '';
+      } catch {
+        auto = '';
+      }
+      if (auto === 'drive' && GOOGLE_CLIENT_ID) await connectDrive(true);
+    })();
+  }, [ready, connectWithToken, connectDrive, toast]);
+
   const disconnectGitHub = useCallback(async () => {
     const demo = new DemoStorage();
+    const wasDrive = storageRef.current?.mode === 'drive';
     try {
       localStorage.removeItem(AUTOCONNECT_KEY);
     } catch {
       // ignora
+    }
+    if (wasDrive) {
+      googleSignOut();
+      setDriveEmail('');
     }
     const lib = await demo.load();
     storageRef.current = demo;
@@ -426,21 +504,21 @@ export default function App() {
     setTagFilter(null);
     setSelectedIds(new Set());
     setModal(null);
-    toast('info', 'Desconectado do GitHub. De volta ao modo local. O token salvo continua em Configurações.');
+    toast('info', wasDrive ? 'Desconectado do Google. De volta ao modo local.' : 'Desconectado do GitHub. De volta ao modo local. O token salvo continua em Configurações.');
   }, [setLibraryBoth, toast]);
 
   const reloadFromGitHub = useCallback(async () => {
     const adapter = storageRef.current;
-    if (!(adapter instanceof GitHubStorage)) return;
+    if (!adapter?.reload) return;
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy('Recarregando do GitHub…');
+    setBusy(`Recarregando do ${adapter.label}…`);
     try {
       const lib = await adapter.reload();
       setLibraryBoth(lib);
       setReloadNonce((n) => n + 1);
       setConflict(null);
-      toast('info', 'Biblioteca recarregada do GitHub.');
+      toast('info', `Biblioteca recarregada do ${adapter.label}.`);
     } catch (e) {
       toast('error', e instanceof Error ? e.message : 'Falha ao recarregar.');
     } finally {
@@ -692,7 +770,7 @@ export default function App() {
             const existing = targetItem ?? (doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null);
 
             if (existing) {
-              setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
+              setBusy(`Enviando PDF ${i + 1}/${files.length} para o ${storageRef.current?.label ?? 'GitHub'}…`);
               // Renomeia no repositório com a chave do artigo (ex.: zupic2015bibliometric-a1b2c3d4.pdf).
               const att = await adapter.uploadPdf(file, canonicalPdfName(existing, file.name));
               const result = await commit((lib) => ({
@@ -740,7 +818,7 @@ export default function App() {
               final = { ...base, title: pdfTitle, pendingMatch: cand };
             }
             final = mergeParsed(final, info.parsed);
-            setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
+            setBusy(`Enviando PDF ${i + 1}/${files.length} para o ${storageRef.current?.label ?? 'GitHub'}…`);
             const att = await adapter.uploadPdf(file, canonicalPdfName(final, file.name));
             final = { ...final, attachments: [att] };
             const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
@@ -950,7 +1028,7 @@ export default function App() {
       setBusy(kind === 'item' ? 'Excluindo item…' : kind === 'bulk' ? 'Excluindo itens…' : 'Removendo anexo…');
       try {
         for (const att of toDelete) {
-          setBusy(`Removendo do GitHub: ${att.name}…`);
+          setBusy(`Removendo do ${storageRef.current?.label ?? 'GitHub'}: ${att.name}…`);
           await adapter.deleteAttachment(att, permanent);
         }
         let result: CommitResult = 'ok';
@@ -992,8 +1070,8 @@ export default function App() {
           }
           if (kind === 'attachment' && attachment) closeDocsWhere((d) => d.attachmentId === attachment.id);
           const where =
-            mode === 'github' && toDelete.length
-              ? ' e anexo(s) removido(s) do repositório (o histórico do Git guarda as versões anteriores)'
+            mode !== 'demo' && toDelete.length
+              ? (mode === 'github' ? ' e anexo(s) removido(s) do repositório (o histórico do Git guarda as versões anteriores)' : ' e anexo(s) removido(s) do Drive')
               : mode === 'demo'
                 ? ' (modo local)'
                 : '';
@@ -1642,21 +1720,21 @@ export default function App() {
             </button>
             <button
               type="button"
-              className={'account-btn ' + (mode === 'github' ? 'ok' : 'local')}
-              onClick={() => (mode === 'github' ? setStateOpen((v) => !v) : void connectGitHub())}
+              className={'account-btn ' + (mode !== 'demo' ? 'ok' : 'local')}
+              onClick={() => (mode !== 'demo' ? setStateOpen((v) => !v) : setModal('connect'))}
               aria-expanded={stateOpen}
               aria-haspopup="menu"
-              title={mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Conectar ao GitHub'}
+              title={mode === 'drive' ? driveEmail : mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar'}
             >
               <span className="account-avatar">
-                {mode === 'github' ? (settings.githubOwner || 'G').slice(0, 1).toUpperCase() : <Icon name="git" size={15} />}
+                {mode === 'drive' ? (driveEmail || 'G').slice(0, 1).toUpperCase() : mode === 'github' ? (settings.githubOwner || 'G').slice(0, 1).toUpperCase() : <Icon name="user" size={15} />}
               </span>
               <span className="account-text">
-                <b>{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar'}</b>
+                <b>{mode === 'drive' ? driveEmail || 'Google Drive' : mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar'}</b>
                 <em>
-                  {mode === 'github' ? (
+                  {mode !== 'demo' ? (
                     <>
-                      <i className="dot green" /> GitHub conectado
+                      <i className="dot green" /> {cloudName} conectado
                     </>
                   ) : (
                     ''
@@ -1668,18 +1746,22 @@ export default function App() {
 
             {stateOpen && (
               <div className="state-menu account-menu" role="menu">
-                {mode === 'github' ? (
+                {mode !== 'demo' ? (
                   <>
-                    <div className="sm-head"><i className="dot green" /> GitHub conectado</div>
-                    <a href={repoUrl} target="_blank" rel="noreferrer" role="menuitem" onClick={() => setStateOpen(false)}>
-                      Abrir repositório <Icon name="external" size={12} />
-                    </a>
+                    <div className="sm-head"><i className="dot green" /> {cloudName} conectado</div>
+                    {mode === 'github' && (
+                      <a href={repoUrl} target="_blank" rel="noreferrer" role="menuitem" onClick={() => setStateOpen(false)}>
+                        Abrir repositório <Icon name="external" size={12} />
+                      </a>
+                    )}
                     <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); void reloadFromGitHub(); }} disabled={!!busy || saving}>
                       <Icon name="refresh" size={13} /> Recarregar
                     </button>
-                    <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>
-                      <Icon name="settings" size={13} /> Configurações
-                    </button>
+                    {mode === 'github' && (
+                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>
+                        <Icon name="settings" size={13} /> Configurações
+                      </button>
+                    )}
                     <div className="mp-divider" />
                     <button type="button" role="menuitem" className="danger" onClick={() => { setStateOpen(false); setSideOpen(false); void disconnectGitHub(); }}>
                       Desconectar
@@ -1692,10 +1774,10 @@ export default function App() {
                       type="button"
                       role="menuitem"
                       className="account-connect"
-                      onClick={() => { setStateOpen(false); setSideOpen(false); void connectGitHub(); }}
+                      onClick={() => { setStateOpen(false); setSideOpen(false); setModal('connect'); }}
                       disabled={connecting || !!busy}
                     >
-                      <Icon name="git" size={13} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
+                      <Icon name="user" size={13} /> {connecting ? 'Conectando…' : 'Entrar'}
                     </button>
                     <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>
                       <Icon name="settings" size={13} /> Configurações
@@ -2023,7 +2105,21 @@ export default function App() {
         />
       )}
       {modal === 'connect' && (
-        <ConnectModal onConnect={connectWithToken} onAdvanced={() => setModal('settings')} onClose={() => setModal(null)} />
+        <ConnectModal
+          onConnect={connectWithToken}
+          onGoogle={GOOGLE_CLIENT_ID ? () => connectDrive(false) : undefined}
+          onGitHub={GITHUB_OAUTH_READY ? startGitHubLogin : undefined}
+          onUseSaved={
+            settings.githubToken.trim() && settings.githubOwner.trim() && settings.githubRepo.trim()
+              ? async () => {
+                  setModal(null);
+                  await connectGitHub();
+                }
+              : undefined
+          }
+          onAdvanced={() => setModal('settings')}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === 'settings' && (
         <SettingsModal
@@ -2115,10 +2211,10 @@ export default function App() {
         const bulkList = deleteTarget.kind === 'bulk' ? deleteTarget.items ?? [] : [];
         const title =
           deleteTarget.kind === 'bulk'
-            ? `Excluir ${bulkList.length} item(ns) da biblioteca${mode === 'github' ? ' e do GitHub' : ''}?`
+            ? `Excluir ${bulkList.length} item(ns) da biblioteca${mode !== 'demo' ? ` e do ${cloudName}` : ''}?`
             : deleteTarget.kind === 'item'
-              ? `Excluir item da biblioteca${mode === 'github' ? ' e do GitHub' : ''}?`
-              : `Remover anexo${mode === 'github' ? ' do GitHub' : ''}?`;
+              ? `Excluir item da biblioteca${mode !== 'demo' ? ` e do ${cloudName}` : ''}?`
+              : `Remover anexo${mode !== 'demo' ? ` do ${cloudName}` : ''}?`;
         const itemTitle =
           deleteTarget.kind === 'bulk'
             ? bulkList.slice(0, 3).map((it) => it.title || '(sem título)').join('; ') + (bulkList.length > 3 ? `; +${bulkList.length - 3}` : '')
@@ -2153,7 +2249,7 @@ export default function App() {
             const r = await commit(() => conflict.next, { force: true });
             if (r === 'ok') {
               setConflict(null);
-              toast('success', 'Alteração salva no GitHub.');
+              toast('success', `Alteração salva no ${cloudName}.`);
             }
           }}
         />

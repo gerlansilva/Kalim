@@ -11,7 +11,7 @@ type Tab = 'doi' | 'title' | 'pdf' | 'import';
 
 interface AddModalProps {
   settings: Settings;
-  mode: 'demo' | 'github';
+  mode: 'demo' | 'github' | 'drive';
   initialTab?: Tab;
   onClose: () => void;
   onAddDois: (input: string) => Promise<void>;

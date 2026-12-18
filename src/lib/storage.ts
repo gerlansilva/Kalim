@@ -16,7 +16,7 @@ export interface SaveOptions {
 }
 
 export interface StorageAdapter {
-  mode: 'demo' | 'github';
+  mode: 'demo' | 'github' | 'drive';
   label: string;
   libraryUrl?: string;
   save(library: Library, opts?: SaveOptions): Promise<void>;
@@ -25,6 +25,8 @@ export interface StorageAdapter {
   deleteAttachment(attachment: Attachment, permanent: boolean): Promise<void>;
   /** Bytes do PDF para o leitor interno. */
   getAttachmentBlob(attachment: Attachment): Promise<Blob>;
+  /** Relê a biblioteca do serviço (após conflito). */
+  reload?(): Promise<Library>;
 }
 
 /** Garante campos adicionados depois (bibliotecas antigas no GitHub/localStorage). */
@@ -680,6 +682,148 @@ export class GitHubStorage implements StorageAdapter {
     if (res.status === 404) {
       throw new Error(`"${attachment.name}" não foi encontrado no repositório (pode ter sido removido em outro dispositivo).`);
     }
+    return res.blob();
+  }
+}
+
+
+/* ------------------------------- Google Drive ------------------------------- */
+
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+
+export class DriveError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'DriveError';
+    this.status = status;
+  }
+}
+
+/**
+ * Guarda a biblioteca e os PDFs na pasta escondida do app no Drive (escopo drive.appdata):
+ * o Kalim não enxerga mais nada do Drive da pessoa, e ela também não vê estes arquivos na lista do Drive.
+ */
+export class DriveStorage implements StorageAdapter {
+  mode = 'drive' as const;
+  label = 'Google Drive';
+  loadedLibrary: Library = emptyLibrary();
+  private fileId = '';
+  private version = '';
+
+  private constructor(private getToken: () => Promise<string>) {}
+
+  static async connect(getToken: () => Promise<string>): Promise<DriveStorage> {
+    const d = new DriveStorage(getToken);
+    await d.loadOrCreate();
+    return d;
+  }
+
+  private async api(url: string, init: RequestInit = {}, allow: number[] = []): Promise<Response> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await this.getToken();
+      const headers = new Headers(init.headers || {});
+      headers.set('Authorization', `Bearer ${token}`);
+      const res = await fetch(url, { cache: 'no-store', ...init, headers });
+      if (res.status === 401 && attempt === 0) continue; // token vencido: o provedor renova na próxima chamada
+      if (!res.ok && !allow.includes(res.status)) {
+        let msg = '';
+        try {
+          msg = (await res.json())?.error?.message || '';
+        } catch {
+          // ignora
+        }
+        throw new DriveError(res.status, msg || `O Google Drive respondeu ${res.status}.`);
+      }
+      return res;
+    }
+    throw new DriveError(401, 'Sessão do Google expirada. Entre de novo.');
+  }
+
+  private async findLibrary(): Promise<{ id: string; version: string } | null> {
+    const q = encodeURIComponent("name = 'library.json' and 'appDataFolder' in parents and trashed = false");
+    const res = await this.api(`${DRIVE_API}/files?spaces=appDataFolder&q=${q}&fields=files(id,version)&pageSize=1`);
+    const j = await res.json();
+    const f = j?.files?.[0];
+    return f ? { id: String(f.id), version: String(f.version) } : null;
+  }
+
+  private async readLibrary(): Promise<void> {
+    const res = await this.api(`${DRIVE_API}/files/${this.fileId}?alt=media`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse((await res.text()) || '{}');
+    } catch {
+      throw new Error('A biblioteca no Drive está corrompida (JSON inválido).');
+    }
+    if (!isValidLibrary(parsed)) throw new Error('A biblioteca no Drive não está no formato esperado.');
+    this.loadedLibrary = normalizeLibrary(parsed);
+    const meta = await (await this.api(`${DRIVE_API}/files/${this.fileId}?fields=version`)).json();
+    this.version = String(meta.version);
+  }
+
+  private async loadOrCreate(): Promise<void> {
+    const found = await this.findLibrary();
+    if (found) {
+      this.fileId = found.id;
+      await this.readLibrary();
+      return;
+    }
+    const lib = emptyLibrary();
+    const created = await this.multipart({ name: 'library.json', parents: ['appDataFolder'] }, new Blob([JSON.stringify(lib)], { type: 'application/json' }), 'POST', `${DRIVE_UPLOAD}/files`);
+    this.fileId = created.id;
+    this.version = created.version;
+    this.loadedLibrary = lib;
+  }
+
+  private async multipart(meta: Record<string, unknown>, body: Blob, method: 'POST' | 'PATCH', url: string): Promise<{ id: string; version: string }> {
+    const boundary = 'kalim' + uid().replace(/-/g, '');
+    const form = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
+      `--${boundary}\r\nContent-Type: ${body.type || 'application/octet-stream'}\r\n\r\n`,
+      body,
+      `\r\n--${boundary}--`,
+    ]);
+    const res = await this.api(`${url}${url.includes('?') ? '&' : '?'}uploadType=multipart&fields=id,version`, {
+      method,
+      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+      body: form,
+    });
+    const j = await res.json();
+    return { id: String(j.id), version: String(j.version) };
+  }
+
+  async save(library: Library, opts: SaveOptions = {}): Promise<void> {
+    if (!opts.force) {
+      const cur = await (await this.api(`${DRIVE_API}/files/${this.fileId}?fields=version`)).json();
+      if (String(cur.version) !== this.version) throw new ConflictError('A biblioteca no Drive foi alterada por outro dispositivo ou aba.');
+    }
+    const r = await this.multipart({}, new Blob([JSON.stringify(library)], { type: 'application/json' }), 'PATCH', `${DRIVE_UPLOAD}/files/${this.fileId}`);
+    this.version = r.version;
+  }
+
+  async reload(): Promise<Library> {
+    await this.readLibrary();
+    return this.loadedLibrary;
+  }
+
+  async uploadPdf(file: File, suggestedName?: string): Promise<Attachment> {
+    const name = file.name || 'anexo.pdf';
+    const stored = (suggestedName || name).replace(/\.pdf$/i, '') + '.pdf';
+    const r = await this.multipart({ name: stored, parents: ['appDataFolder'] }, new Blob([file], { type: 'application/pdf' }), 'POST', `${DRIVE_UPLOAD}/files`);
+    return { id: uid(), name, fileId: r.id, size: file.size, mimeType: file.type || 'application/pdf' };
+  }
+
+  async deleteAttachment(attachment: Attachment): Promise<void> {
+    if (!attachment.fileId) return;
+    await this.api(`${DRIVE_API}/files/${attachment.fileId}`, { method: 'DELETE' }, [404]);
+  }
+
+  async getAttachmentBlob(attachment: Attachment): Promise<Blob> {
+    if (!attachment.fileId) throw new Error('Anexo sem arquivo no Drive.');
+    const res = await this.api(`${DRIVE_API}/files/${attachment.fileId}?alt=media`, {}, [404]);
+    if (res.status === 404) throw new Error(`"${attachment.name}" não foi encontrado no Drive (pode ter sido removido em outro dispositivo).`);
     return res.blob();
   }
 }

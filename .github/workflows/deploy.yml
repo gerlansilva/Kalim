@@ -32,6 +32,10 @@ jobs:
         env:
           # Ajusta os caminhos dos assets para /<nome-do-repositorio>/ (GitHub Pages de projeto)
           VITE_BASE: /${{ github.event.repository.name }}/
+          # IDs públicos dos logins (Settings > Secrets and variables > Actions > Variables)
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GITHUB_CLIENT_ID: ${{ vars.VITE_GITHUB_CLIENT_ID }}
+          VITE_AUTH_WORKER_URL: ${{ vars.VITE_AUTH_WORKER_URL }}
         run: npm run build
 
       - uses: actions/configure-pages@v5

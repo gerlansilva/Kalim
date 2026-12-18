@@ -10,7 +10,7 @@ interface DeleteModalProps {
   title: string;
   itemTitle: string;
   attachments: Attachment[];
-  mode: 'demo' | 'github';
+  mode: 'demo' | 'github' | 'drive';
   kind: 'item' | 'attachment' | 'bulk';
   onCancel: () => void;
   onConfirm: (permanent: boolean) => Promise<void> | void;
@@ -18,13 +18,13 @@ interface DeleteModalProps {
 
 export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCancel, onConfirm }: DeleteModalProps) {
   const [working, setWorking] = useState(false);
-  const repoFiles = attachments.filter((a) => a.repoPath);
+  const repoFiles = attachments.filter((a) => (mode === 'drive' ? a.fileId : a.repoPath));
 
   async function confirm() {
     if (working) return;
     setWorking(true);
     try {
-      await onConfirm(mode === 'github');
+      await onConfirm(mode !== 'demo');
     } finally {
       setWorking(false);
     }
@@ -37,12 +37,12 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
           <div>
             <h2>{title}</h2>
             <p className="modal-sub">
-              {mode === 'github'
+              {mode !== 'demo'
                 ? kind === 'item'
-                  ? 'Remove o item e os anexos do repositório.'
+                  ? `Remove o item e os anexos ${mode === 'drive' ? 'do Drive' : 'do repositório'}.`
                   : kind === 'bulk'
-                    ? 'Remove os itens selecionados e os anexos do repositório.'
-                    : 'Remove o arquivo do repositório.'
+                    ? `Remove os itens selecionados e os anexos ${mode === 'drive' ? 'do Drive' : 'do repositório'}.`
+                    : `Remove o arquivo ${mode === 'drive' ? 'do Drive' : 'do repositório'}.`
                 : 'Modo local: mexe só neste navegador.'}
             </p>
           </div>
@@ -77,9 +77,11 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
           <p className="hint">
             {mode === 'demo'
               ? 'Nada sai deste navegador.'
-              : mode === 'github' && repoFiles.length > 0
-                ? 'Os PDFs são removidos em um novo commit. O histórico do Git continua com as versões anteriores.'
-                : 'Apenas o registro em library.json é atualizado em um novo commit.'}
+              : mode === 'drive'
+                ? 'Os PDFs são apagados do Drive.'
+                : mode === 'github' && repoFiles.length > 0
+                  ? 'Os PDFs são removidos em um novo commit. O histórico do Git continua com as versões anteriores.'
+                  : 'Apenas o registro em library.json é atualizado em um novo commit.'}
           </p>
 
           <div className="modal-actions">
@@ -87,7 +89,7 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
             <button className="btn danger" onClick={confirm} disabled={working}>
               {working
                 ? 'Excluindo…'
-                : mode === 'github' && repoFiles.length > 0
+                : mode !== 'demo' && repoFiles.length > 0
                   ? kind === 'item'
                     ? 'Excluir item e anexos'
                     : kind === 'bulk'
@@ -201,7 +203,7 @@ export function ExportModal({
 
 interface SettingsModalProps {
   settings: Settings;
-  mode: 'demo' | 'github';
+  mode: 'demo' | 'github' | 'drive';
   libraryUrl?: string;
   onSave: (s: Settings) => void;
   onClose: () => void;
@@ -325,14 +327,14 @@ export function SettingsModal({ settings: initial, mode, libraryUrl, onSave, onC
           )}
 
           <div className="settings-status">
-            <span className={'status-dot ' + (mode === 'github' ? 'green' : 'amber')} />
-            {mode === 'github' ? `Conectado a ${repoLabel}.` : 'Modo local: os dados ficam neste navegador.'}
+            <span className={'status-dot ' + (mode !== 'demo' ? 'green' : 'amber')} />
+            {mode === 'github' ? `Conectado a ${repoLabel}.` : mode === 'drive' ? 'Conectado ao Google Drive.' : 'Modo local: os dados ficam neste navegador.'}
           </div>
 
           <div className="modal-actions spread">
             <div>
-              {mode === 'github' ? (
-                <button className="btn danger-ghost" onClick={onDisconnect}>Desconectar do GitHub</button>
+              {mode !== 'demo' ? (
+                <button className="btn danger-ghost" onClick={onDisconnect}>{mode === 'drive' ? 'Desconectar do Google' : 'Desconectar do GitHub'}</button>
               ) : (
                 <button className="btn danger-ghost" onClick={onResetDemo}>Restaurar exemplos</button>
               )}
@@ -388,49 +390,90 @@ export const GITHUB_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=r
 interface ConnectModalProps {
   /** Recebe a chave; devolve uma mensagem de erro, ou nada quando deu certo. */
   onConnect: (token: string) => Promise<string | void>;
+  /** Entra com o Google; devolve uma mensagem de erro, ou nada. Ausente = botão escondido. */
+  onGoogle?: () => Promise<string | void>;
+  /** Entra com o GitHub num clique (OAuth). Ausente = o GitHub pede a chave colada. */
+  onGitHub?: () => void;
+  /** Já existe chave salva neste navegador: o botão do GitHub conecta direto. */
+  onUseSaved?: () => Promise<string | void>;
   onAdvanced: () => void;
   onClose: () => void;
 }
 
-export function ConnectModal({ onConnect, onAdvanced, onClose }: ConnectModalProps) {
+function GoogleG({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
+
+export function ConnectModal({ onConnect, onGoogle, onGitHub, onUseSaved, onAdvanced, onClose }: ConnectModalProps) {
+  const choose = !!(onGoogle || onGitHub);
+  const [view, setView] = useState<'choose' | 'token'>(choose ? 'choose' : 'token');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function go() {
-    if (!token.trim() || busy) return;
+  async function run(fn: () => Promise<string | void>) {
+    if (busy) return;
     setBusy(true);
     setError('');
-    const msg = await onConnect(token.trim());
+    const msg = await fn();
     setBusy(false);
     if (msg) setError(msg);
+  }
+  const go = () => token.trim() && run(() => onConnect(token.trim()));
+  function github() {
+    if (onUseSaved) void run(onUseSaved);
+    else if (onGitHub) onGitHub();
+    else setView('token');
   }
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal connect-modal" role="dialog" aria-modal="true" aria-label="Entrar com GitHub">
+      <div className="modal connect-modal" role="dialog" aria-modal="true" aria-label="Entrar">
         <button className="icon-btn connect-x" onClick={onClose} aria-label="Fechar"><Icon name="x" /></button>
-        <div className="connect-icon"><Icon name="git" size={26} /></div>
-        <a className="btn primary connect-step" href={GITHUB_TOKEN_URL} target="_blank" rel="noreferrer">
-          <span className="step-n">1</span> Gerar chave no GitHub <Icon name="external" size={14} />
-        </a>
-        <div className="connect-step paste">
-          <span className="step-n">2</span>
-          <input
-            className="input mono"
-            type="password"
-            placeholder="Colar a chave"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void go()}
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Chave do GitHub"
-          />
-          <button className="btn primary icon-only" onClick={() => void go()} disabled={!token.trim() || busy} aria-label="Conectar" title="Conectar">
-            {busy ? <Icon name="refresh" size={16} /> : <Icon name="check" size={16} />}
-          </button>
-        </div>
+        {view === 'choose' ? (
+          <div className="connect-choose">
+            {onGoogle && (
+              <button type="button" className="btn connect-big" onClick={() => void run(onGoogle)} disabled={busy}>
+                <GoogleG size={22} /> Google
+              </button>
+            )}
+            <button type="button" className="btn connect-big" onClick={github} disabled={busy}>
+              <Icon name="git" size={22} /> GitHub
+            </button>
+            {busy && <p className="connect-wait"><Icon name="refresh" size={14} /></p>}
+          </div>
+        ) : (
+          <>
+            <div className="connect-icon"><Icon name="git" size={26} /></div>
+            <a className="btn primary connect-step" href={GITHUB_TOKEN_URL} target="_blank" rel="noreferrer">
+              <span className="step-n">1</span> Gerar chave no GitHub <Icon name="external" size={14} />
+            </a>
+            <div className="connect-step paste">
+              <span className="step-n">2</span>
+              <input
+                className="input mono"
+                type="password"
+                placeholder="Colar a chave"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void go()}
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Chave do GitHub"
+              />
+              <button className="btn primary icon-only" onClick={() => void go()} disabled={!token.trim() || busy} aria-label="Conectar" title="Conectar">
+                {busy ? <Icon name="refresh" size={16} /> : <Icon name="check" size={16} />}
+              </button>
+            </div>
+          </>
+        )}
         {error && <p className="connect-error">{error}</p>}
         <button className="link-btn connect-adv" onClick={onAdvanced} title="Escolher outro repositório"><Icon name="settings" size={13} /></button>
       </div>

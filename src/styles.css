@@ -3885,3 +3885,9 @@ select.d-type{border-radius:999px;border:0;background:#f3f4f6;padding:5px 12px;f
 .doc-tabs{background:#eceef1!important;border-bottom:1px solid #dfe2e7!important;padding:8px 14px 0!important}
 .doc-tab{border-radius:11px 11px 0 0!important}
 .doc-tab.active{background:#fff!important}
+
+/* ---- entrada: dois botões grandes ---- */
+.connect-choose{display:flex;flex-direction:column;gap:12px;padding:10px 6px 6px;min-width:260px}
+.connect-big{height:56px;border-radius:28px;font-size:16px;font-weight:600;gap:12px;justify-content:center;background:#fff;border:1px solid #dfe2e7;color:#2b2f36}
+.connect-big:hover{background:#f4f5f7}
+.connect-wait{text-align:center;color:#8a909a;margin:0}

@@ -1,0 +1,7 @@
+name = "kalim-auth"
+main = "github-auth.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://gerlansilva.github.io"
+# Segredos (não ficam aqui): npx wrangler secret put GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET

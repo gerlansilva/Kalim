@@ -131,3 +131,9 @@ tests/core.test.ts        testes de parsers, exportação, enriquecimento e arma
 - O token nunca é gravado no repositório: fica apenas no `localStorage` do navegador.
 - No modo local, nada é enviado ao GitHub (apenas as consultas públicas de enriquecimento quando acionadas).
 - A biblioteca em repositório público é legível por qualquer pessoa; para dados privados, use repositório privado.
+
+## Entrar (Google e GitHub)
+
+- **Google**: a biblioteca e os PDFs ficam na pasta escondida do app no Drive da pessoa (escopo `drive.appdata`). Sem servidor. Defina a variável `VITE_GOOGLE_CLIENT_ID` (ID do cliente OAuth, tipo "Aplicativo da Web", com a origem do site autorizada).
+- **GitHub**: biblioteca num repositório privado `kalim-biblioteca` da própria pessoa. Para o botão de um clique, crie um OAuth App, publique `worker/github-auth.js` na Cloudflare e defina `VITE_GITHUB_CLIENT_ID` e `VITE_AUTH_WORKER_URL`. Sem isso, o app pede a chave colada à mão.
+- As variáveis ficam em *Settings → Secrets and variables → Actions → Variables* do repositório; os IDs são públicos.

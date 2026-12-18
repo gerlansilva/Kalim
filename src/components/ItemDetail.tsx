@@ -203,7 +203,7 @@ interface ItemDetailProps {
   item: Item | null;
   /** Muda quando a biblioteca é recarregada do GitHub: descarta rascunho local e usa o item remoto. */
   resetToken: number;
-  mode: 'demo' | 'github';
+  mode: 'demo' | 'github' | 'drive';
   busy: boolean;
   onSave: (item: Item) => Promise<boolean>;
   onEnrich: (item: Item) => Promise<void>;

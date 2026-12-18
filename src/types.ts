@@ -1,0 +1,116 @@
+export type ItemType =
+  | 'journalArticle'
+  | 'book'
+  | 'bookSection'
+  | 'conferencePaper'
+  | 'thesis'
+  | 'report'
+  | 'preprint'
+  | 'webpage'
+  | 'other';
+
+export interface Author {
+  name: string;
+  given?: string;
+  family?: string;
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  fileId?: string;
+  webViewLink?: string;
+  size?: number;
+  mimeType?: string;
+  local?: boolean;
+}
+
+export interface Concept {
+  name: string;
+  score?: number;
+}
+
+export interface OpenAccessInfo {
+  isOa: boolean;
+  status?: string;
+  url?: string;
+  pdfUrl?: string;
+}
+
+export interface Item {
+  id: string;
+  itemType: ItemType;
+  title: string;
+  authors: Author[];
+  year?: number | null;
+  source?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  doi?: string;
+  url?: string;
+  publisher?: string;
+  issn?: string;
+  isbn?: string;
+  abstract?: string;
+  language?: string;
+
+  /** Palavras-chave do autor (Zotero/BibTeX/RIS). */
+  keywords: string[];
+  /** Termos indexados (OpenAlex keywords + concepts): vão para "Index Keywords". */
+  keywordsPlus: string[];
+  concepts: Concept[];
+  /** Categorias/áreas (Crossref subject + campos do OpenAlex). */
+  subjects: string[];
+  topics: string[];
+
+  citedByCount?: number | null;
+  /** Referências citadas já formatadas (prontas para a coluna References). */
+  references: string[];
+  referencedWorks: string[];
+  referenceCount?: number | null;
+
+  affiliations: string[];
+  institutions: string[];
+  countries: string[];
+
+  openAccess?: OpenAccessInfo | null;
+  openAlexId?: string;
+
+  tags: string[];
+  notes?: string;
+  collections?: string[];
+
+  attachments: Attachment[];
+
+  enrichedAt?: string;
+  enrichmentSources?: string[];
+  created: string;
+  modified: string;
+}
+
+export interface Library {
+  version: 1;
+  revision: number;
+  updatedAt: string;
+  items: Item[];
+}
+
+export interface Settings {
+  clientId: string;
+  mailto: string;
+  folderName: string;
+  refLimit: number;
+}
+
+export class ConflictError extends Error {
+  constructor(message = 'A biblioteca foi alterada em outro dispositivo.') {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}
+
+export interface AttachmentRef {
+  itemId: string;
+  attachmentId: string;
+}

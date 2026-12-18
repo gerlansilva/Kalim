@@ -21,10 +21,71 @@ export interface ParsedArticle {
 
 const ABSTRACT_RE = /^(abstract|resumo|resumen|résumé)\b[\s.:—–-]*(.*)$/i;
 const KEYWORDS_RE = /^(key\s*-?words?|palavras[\s-]*chave|palabras[\s-]*clave|mots[\s-]*clés|index terms)\s*[:—–-]\s*(.*)$/i;
-const REFS_RE = /^(\d+(\.\d+)*\.?\s*)?(references?|refer[êe]ncias?( bibliogr[áa]ficas?)?|bibliographic references|bibliograf[íi]a( consultada| citada)?|obras citadas|literatura citada|works cited)\s*[:.]?\s*$/i;
 const SECTION_RE = /^(\d+(\.\d+)*\.?\s+)?(introduction|introdução|introducción|background|methods?|método|metodologia|1\.?\s)/i;
 
-const clean = (s: string) => s.replace(/\s+/g, ' ').replace(/(\p{L})- (\p{Ll})/gu, '$1$2').trim();
+const ACCENT_MARKS: Record<string, Record<string, string>> = {
+  '´': { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú', 'ı': 'í' },
+  '`': { a: 'à', e: 'è', i: 'ì', o: 'ò', u: 'ù', A: 'À', E: 'È', I: 'Ì', O: 'Ò', U: 'Ù' },
+  'ˆ': { a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û', A: 'Â', E: 'Ê', I: 'Î', O: 'Ô', U: 'Û' },
+  '^': { a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û', A: 'Â', E: 'Ê', I: 'Î', O: 'Ô', U: 'Û' },
+  '˜': { a: 'ã', o: 'õ', n: 'ñ', A: 'Ã', O: 'Õ', N: 'Ñ' },
+  '~': { a: 'ã', o: 'õ', n: 'ñ', A: 'Ã', O: 'Õ', N: 'Ñ' },
+  '¨': { a: 'ä', e: 'ë', i: 'ï', o: 'ö', u: 'ü', A: 'Ä', E: 'Ë', I: 'Ï', O: 'Ö', U: 'Ü' },
+};
+
+/**
+ * Corrige acentos que o gerador do PDF (LaTeX, InDesign etc.) separa das letras:
+ * "An´ alise" → "Análise", "Referˆ encias" → "Referências", "colaborac ¸ ˜ ao" → "colaboração".
+ */
+export function normalizePdfText(input: string): string {
+  let s = input
+    .replace(/\u00ad/g, '')
+    .replace(/ﬁ/g, 'fi')
+    .replace(/ﬂ/g, 'fl')
+    .replace(/([cC])\s*¸/g, (_m, c: string) => (c === 'C' ? 'Ç' : 'ç'));
+  s = s.replace(
+    /([\p{L}çÇ])(\s*)((?:[´`ˆ^˜~¨]\s*)+)([aAeEiIoOuUı])/gu,
+    (m, prev: string, gap: string, marks: string, base: string) => {
+      const list = marks.replace(/[^´`ˆ^˜~¨]/g, '');
+      // Se o acento vem depois de um espaço ("da ´ area"), ele pertence à palavra seguinte, não à anterior.
+      const joins = !gap || prev === 'ç' || prev === 'Ç';
+      for (let i = list.length - 1; i >= 0; i--) {
+        const rep = ACCENT_MARKS[list[i]]?.[base];
+        if (rep) return (joins ? prev : prev + gap) + rep;
+      }
+      return m;
+    },
+  );
+  return s;
+}
+
+const clean = (s: string) =>
+  normalizePdfText(s)
+    .replace(/\s+/g, ' ')
+    .replace(/(\p{L})- (\p{Ll})/gu, '$1$2')
+    .trim();
+
+/** Texto dobrado para comparação: sem acentos, minúsculo, só letras/palavras (inclui títulos com letras espaçadas). */
+function foldHeading(text: string): string {
+  const t = normalizePdfText(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const words = t.replace(/[^a-z]+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length > 0 && words.every((w) => w.length === 1)) return words.join('');
+  return words.join(' ');
+}
+
+const REF_HEADING_RE =
+  /^(?:\d+\s+)?(?:references?|references? cited|works? cited|literature cited|bibliography|bibliografia(?: consultada| citada)?|referencias?(?: bibliograficas?)?|obras? citadas?|references and notes)$/;
+
+/** Título da seção de referências, tolerando acentos quebrados ("Referˆ encias"), caixa alta e letras espaçadas. */
+export function isReferenceHeading(text: string): boolean {
+  const raw = text.trim();
+  if (!raw || raw.length > 90) return false;
+  if (/(\.{3,}|…{1,})\s*\d+\s*$/.test(raw)) return false;
+  return REF_HEADING_RE.test(foldHeading(raw));
+}
 
 function splitKeywords(s: string): string[] {
   return clean(s)
@@ -38,20 +99,38 @@ export function splitReferences(lines: string[]): string[] {
   return splitReferencesPaged(lines).map((r) => r.text);
 }
 
-/** Igual a splitReferences, mas devolve também a página (pages[i] é a página da linha i) onde cada referência começa. */
+const PARTICLE = 'da|de|do|das|dos|e|y|van|von|der|den|la|le|del|di|du|ten|ter';
+const AUTHOR_INITIAL_RE = new RegExp(
+  `^(?:(?:${PARTICLE})\\s+)?\\p{Lu}[\\p{L}'’.-]+(?:\\s+(?:\\p{Lu}[\\p{L}'’.-]+|${PARTICLE}))*,\\s+\\p{Lu}(?:\\.|[\\p{Ll}]{1,3}\\b)`,
+  'u',
+);
+const AUTHOR_YEAR_RE = /^[(]?[\p{Lu}][\p{L}'’.,&:\s-]{1,90}\(\d{4}[a-z]?\)/u;
+const UPPER_SURNAME_RE = /^(\p{Lu}{2,}[\p{L}'’-]*\s+){0,3}\p{Lu}{2,}[\p{L}'’-]*,\s+\p{Lu}/u;
+const VANCOUVER_RE = /^\p{Lu}[\p{L}'’-]+\s+\p{Lu}{1,3}[,.]/u;
+const NUMBERED_RE = /^(\[\d+\]|\(\d+\)|\d{1,3}[.)])\s+\p{Lu}/u;
+const ENDS_OK_RE = /[.\d)\]"”’']$/;
+const ENDS_URL_RE = /(?:https?:\/\/|www\.)\S+$/i;
+
+/**
+ * Igual a splitReferences, mas devolve também a página (pages[i] é a página da linha i) onde cada referência começa.
+ * Reconhece numeração ([1], 1., 1)), autores em caixa alta (ABNT), autor–ano (APA) e Vancouver.
+ */
 export function splitReferencesPaged(lines: string[], pages: number[] = []): { text: string; page: number }[] {
   const out: { text: string; page: number }[] = [];
   let cur = '';
   let curPage = 0;
-  const startsNew = (l: string, prev: string) =>
-    /^\[\d+\]/.test(l) ||
-    /^(_{3,}|[—–-]{3,})/.test(l) ||
-    /^\d{1,3}[.)]\s+\p{Lu}/u.test(l) ||
-    (/[.\d)]$/.test(prev) && /^\p{Lu}[\p{L}'’-]+,\s+(\p{Lu}\.|\p{Lu}\p{Ll}+)/u.test(l)) ||
-    (/[.\d)]$/.test(prev) && /^(\p{Lu}{2,}[\p{L}'’-]*\s+){0,3}\p{Lu}{2,}[\p{L}'’-]*,\s+\p{Lu}/u.test(l)) ||
-    (/[.\d)]$/.test(prev) && /^\p{Lu}[\p{L}'’-]+\s+\p{Lu}{1,3}[,.]/u.test(l));
+  const startsNew = (l: string, prev: string) => {
+    if (/^\[\d+\]/.test(l) || /^(_{3,}|[—–-]{3,})/.test(l)) return true;
+    if (NUMBERED_RE.test(l)) return true;
+    if (!prev) return false;
+    // Autor–ano é um começo forte: vale mesmo quando a anterior terminou numa URL sem ponto final.
+    if (AUTHOR_YEAR_RE.test(l)) return true;
+    const done = ENDS_OK_RE.test(prev) || ENDS_URL_RE.test(prev);
+    if (!done) return false;
+    return AUTHOR_INITIAL_RE.test(l) || UPPER_SURNAME_RE.test(l) || VANCOUVER_RE.test(l);
+  };
   lines.forEach((raw, idx) => {
-    const l = raw.trim();
+    const l = normalizePdfText(raw).trim();
     if (!l) return;
     if (cur && startsNew(l, cur)) {
       out.push({ text: clean(cur), page: curPage });
@@ -63,7 +142,7 @@ export function splitReferencesPaged(lines: string[], pages: number[] = []): { t
     }
   });
   if (cur) out.push({ text: clean(cur), page: curPage });
-  const cleaned = out.map((r) => ({ ...r, text: r.text.replace(/^(\[\d+\]|\d{1,3}[.)])\s*/, '') }));
+  const cleaned = out.map((r) => ({ ...r, text: r.text.replace(/^(\[\d+\]|\(\d+\)|\d{1,3}[.)])\s*/, '') }));
   const AUTH = /^((?:\p{Lu}[\p{L}'’ -]+,\s*(?:\p{Lu}\.\s*)+;?\s*)+)/u;
   for (let i = 1; i < cleaned.length; i++) {
     if (/^(_{3,}|[—–-]{3,})[.,]?\s*/.test(cleaned[i].text)) {
@@ -115,7 +194,7 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
     if (m && m[2]) parts.push(m[2]);
     for (let i = absIdx + 1; i < lines.length && parts.join(' ').length < 4000; i++) {
       const t = lines[i].text.trim();
-      if (KEYWORDS_RE.test(t) || SECTION_RE.test(t) || REFS_RE.test(t)) break;
+      if (KEYWORDS_RE.test(t) || SECTION_RE.test(t) || isReferenceHeading(t)) break;
       if (lines[i].size > lines[absIdx + 1]?.size + 1.5 && parts.length) break;
       parts.push(t);
     }
@@ -140,7 +219,7 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
   // Referências: última ocorrência do título de seção.
   let refIdx = -1;
   lines.forEach((l, i) => {
-    if (REFS_RE.test(l.text.trim())) refIdx = i;
+    if (isReferenceHeading(l.text)) refIdx = i;
   });
   if (refIdx >= 0) {
     // cabeçalhos/rodapés: números soltos, "Página n" e linhas que se repetem em 3+ páginas
@@ -154,8 +233,11 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
     const bodyPages: number[] = [];
     for (let i = refIdx + 1; i < lines.length; i++) {
       const t = lines[i].text.trim();
-      if (/^(appendix|apêndice|anexo|apendice)\b/i.test(t)) break;
+      if (/^(appendix|apêndice|anexos?|apendice|agradecimentos?|acknowledg\w*|breve curr[íi]culo|curr[íi]culo|sobre os autores|sobre o autor|biografia)(\b[\s.:—–-].{0,40})?$/i.test(t)) break;
+      if (/^(notas|notes)[\s.:]*$/i.test(t)) break;
       if (/^(p[áa]gina|page)?\s*\d{1,4}$/i.test(t)) continue;
+      // continuação do próprio título da seção quebrado em duas linhas ("REFERÊNCIAS" / "BIBLIOGRÁFICAS")
+      if (!body.length && /^(bibliogr[áa]ficas?|citadas?|consultada|e notas|and notes)\s*$/i.test(foldHeading(t))) continue;
       if ((count.get(t.replace(/\d+/g, '#'))?.size ?? 0) >= 3 && t.length < 90) continue;
       body.push(t);
       bodyPages.push(lines[i].page);

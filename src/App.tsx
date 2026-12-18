@@ -961,7 +961,7 @@ export default function App() {
 
   const extractRefsFromPdf = useCallback(
     async (item: Item): Promise<void> => {
-      const att = item.attachments[0];
+      const att = item.attachments.find((a) => Boolean(a.fileId || a.repoPath)) ?? item.attachments[0];
       if (!att) return;
       toast('info', 'Lendo as referências do PDF…');
       try {
@@ -970,7 +970,7 @@ export default function App() {
         const info = await extractPdfInfo(new File([blob], att.name || 'artigo.pdf', { type: 'application/pdf' }));
         const refs = info.parsed?.references ?? [];
         if (!refs.length) {
-          toast('info', 'Não achei a lista de referências. Abra o PDF, selecione o texto delas e use o ícone de lista.');
+          toast('info', 'Não achei uma lista de referências neste PDF. No leitor, selecione o texto das referências e use o botão de lista para adicioná-las.');
           return;
         }
         const pages = info.parsed?.referencePages;
@@ -978,7 +978,7 @@ export default function App() {
           ...lib,
           items: lib.items.map((x) => (x.id === item.id ? { ...x, references: refs, refPages: pages, modified: nowIso() } : x)),
         }));
-        toast('success', `${refs.length} referências lidas do PDF.`);
+        toast('success', `${refs.length} ${refs.length === 1 ? 'referência lida' : 'referências lidas'} do PDF.`);
       } catch (e) {
         toast('error', e instanceof Error ? e.message : 'Não consegui ler o PDF.');
       }

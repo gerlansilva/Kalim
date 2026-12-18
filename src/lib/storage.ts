@@ -544,7 +544,7 @@ export class GitHubStorage implements StorageAdapter {
     if (!meta) {
       const lib = emptyLibrary();
       try {
-        const created = await this.putFile(this.libraryPath, encodeText(JSON.stringify(lib)), 'Criar biblioteca LitSpace Drive');
+        const created = await this.putFile(this.libraryPath, encodeText(JSON.stringify(lib)), 'Criar biblioteca Kalim');
         const sha = created?.content?.sha;
         if (!sha) throw new Error('O GitHub não retornou o sha de library.json.');
         this.librarySha = sha;

@@ -1218,8 +1218,8 @@ export default function App() {
           <Icon name="menu" size={18} />
         </button>
         <div className="brand">
-          <span className="brand-mark">L</span>
-          <b className="brand-name">LitSpace</b>
+          <span className="brand-mark">K</span>
+          <b className="brand-name">Kalim</b>
         </div>
 
         <div
@@ -1301,8 +1301,8 @@ export default function App() {
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
           <div className="side-mobile-head">
             <div className="brand">
-              <span className="brand-mark">L</span>
-              <b className="brand-name">LitSpace</b>
+              <span className="brand-mark">K</span>
+              <b className="brand-name">Kalim</b>
             </div>
             <button type="button" className="icon-btn" onClick={() => setSideOpen(false)} aria-label="Fechar navegação">
               <Icon name="x" size={16} />

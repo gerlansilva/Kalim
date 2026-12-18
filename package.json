@@ -1,9 +1,9 @@
 {
-  "name": "litspace-drive",
+  "name": "kalim",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Biblioteca acadêmica estilo Zotero com dados no Google Drive, enriquecimento de metadados e exportação para o LitSpace/SpaceCite.",
+  "description": "Kalim — biblioteca acadêmica com PDFs, fichamento e síntese guardados no GitHub, com exportação para o LitSpace/SpaceCite.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

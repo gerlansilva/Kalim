@@ -1,6 +1,6 @@
-# LitSpace Drive
+# Kalim
 
-Biblioteca acadêmica estilo Zotero que guarda a biblioteca em um **repositório GitHub**, enriquece os metadados que o Zotero não exporta e exporta no formato que o **LitSpace / SpaceCite** lê.
+**Kalim** é uma biblioteca acadêmica estilo Zotero que guarda os dados em um **repositório GitHub**, enriquece os metadados que o Zotero não exporta e exporta no formato que o **LitSpace / SpaceCite** lê. A interface usa a identidade visual “Prancha” (papel quente, teal, serifa editorial).
 
 Aplicação web estática (React + Vite), sem backend: toda a comunicação com o GitHub, Crossref, Europe PMC e OpenAlex acontece no navegador.
 
@@ -56,7 +56,7 @@ Não há variável de ambiente obrigatória. `VITE_BASE` só é necessário para
 
 ## Publicar no GitHub Pages
 
-O repositório já inclui `.github/workflows/deploy.yml`, que roda testes, faz o build com `VITE_BASE=/<nome-do-repo>/` e publica `dist/` a cada push na `main`. Basta em **Settings → Pages → Build and deployment** escolher **Source: GitHub Actions**. A versão pública está em <https://gerlansilva.github.io/litspace-drive/>.
+O repositório já inclui `.github/workflows/deploy.yml`, que roda testes, faz o build com `VITE_BASE=/<nome-do-repo>/` e publica `dist/` a cada push na `main`. Basta em **Settings → Pages → Build and deployment** escolher **Source: GitHub Actions**. A versão pública está em <https://gerlansilva.github.io/Kalim/>. O código também existe no repositório <https://github.com/gerlansilva/litspace-drive> (nome anterior).
 
 Cada pessoa que abrir o site conecta **o próprio repositório GitHub** (ou o mesmo repositório, se for colaboradora). Para uma biblioteca compartilhada, adicione as pessoas como colaboradoras do repositório; o controle de concorrência evita sobrescritas silenciosas, mas não há fusão automática de edições simultâneas.
 

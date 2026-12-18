@@ -6,12 +6,13 @@ import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, tagColorInde
 import type { Annotation, AnnotationColor, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
 import { Icon } from './Icon';
 
-const COLORS: Array<{ id: AnnotationColor; label: string; swatch: string }> = [
-  { id: 'yellow', label: 'Amarelo', swatch: '#f6d743' },
-  { id: 'green', label: 'Verde', swatch: '#5fd07a' },
-  { id: 'blue', label: 'Azul', swatch: '#62a9f5' },
-  { id: 'pink', label: 'Rosa', swatch: '#f58ab8' },
-  { id: 'purple', label: 'Roxo', swatch: '#b592f5' },
+/** Paleta de marcação (tema pastel do Paperpile + roxo equivalente do Prancha). */
+const COLORS: Array<{ id: AnnotationColor; label: string; base: string; soft: string }> = [
+  { id: 'yellow', label: 'Amarelo', base: 'var(--hl-yellow)', soft: 'var(--hl-yellow-soft)' },
+  { id: 'green', label: 'Verde', base: 'var(--hl-green)', soft: 'var(--hl-green-soft)' },
+  { id: 'blue', label: 'Azul', base: 'var(--hl-blue)', soft: 'var(--hl-blue-soft)' },
+  { id: 'pink', label: 'Rosa', base: 'var(--hl-pink)', soft: 'var(--hl-pink-soft)' },
+  { id: 'purple', label: 'Roxo', base: 'var(--hl-purple)', soft: 'var(--hl-purple-soft)' },
 ];
 
 const STYLES: Array<{ id: AnnotationStyle; label: string; title: string }> = [
@@ -827,7 +828,8 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
                         <button
                           key={c.id}
                           className="pdf-swatch"
-                          style={{ background: c.swatch }}
+                          data-color={c.id}
+                          style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
                           title={`${pendingStyle === 'highlight' ? 'Destacar' : pendingStyle === 'underline' ? 'Sublinhar' : 'Tachar'} em ${c.label.toLowerCase()}`}
                           aria-label={`Aplicar marcação ${c.label.toLowerCase()}`}
                           onClick={() => saveAnnotation(c.id)}

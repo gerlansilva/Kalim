@@ -25,11 +25,19 @@
   --danger: #a3342a;
   --danger-soft: #f8e8e5;
   --danger-line: #ebc6c0;
-  --hl-yellow: #e3b23c;
-  --hl-green: #4f8f6b;
-  --hl-blue: #3f7fb0;
-  --hl-pink: #c25e85;
-  --hl-purple: #7968b0;
+  /* Paleta de marcação no tom "pastel" do Paperpile (MetaPDF theme1):
+     --hl-* = cor cheia (traços, pontos, bordas); --hl-*-soft = tom claro
+     para preenchimento de destaques e chips de cor. */
+  --hl-yellow: #fed144;
+  --hl-yellow-soft: #fae197;
+  --hl-green: #78dd77;
+  --hl-green-soft: #bae8b9;
+  --hl-blue: #77c0f7;
+  --hl-blue-soft: #c3e1f8;
+  --hl-pink: #eb749d;
+  --hl-pink-soft: #f0bbce;
+  --hl-purple: #b497ee;
+  --hl-purple-soft: #d8c9f2;
   --r: 2px;
   --r-lg: 3px;
   --shadow-pop: 0 6px 20px rgba(27, 26, 23, 0.12), 0 1px 3px rgba(27, 26, 23, 0.08);
@@ -1964,51 +1972,42 @@ em { font-style: italic; }
 .pdf-hl {
   position: absolute;
   border-radius: 2px;
-  mix-blend-mode: multiply;
+  /* Como no Paperpile (MetaPDF): o preenchimento se funde com a página (darken)
+     em vez de cobrir o papel; o texto do pdf.js fica na camada acima. */
+  mix-blend-mode: darken;
 }
 
 .pdf-hl.active {
-  box-shadow: 0 0 0 1.5px rgba(16, 24, 40, 0.4);
+  box-shadow: 0 0 0 1px rgba(29, 91, 99, 0.42);
 }
 
 .pdf-hl-yellow {
-  --ann-solid: #e0b000;
+  --ann-line: var(--hl-yellow);
+  --ann-fill: var(--hl-yellow-soft);
 }
 
 .pdf-hl-green {
-  --ann-solid: #22a94a;
+  --ann-line: var(--hl-green);
+  --ann-fill: var(--hl-green-soft);
 }
 
 .pdf-hl-blue {
-  --ann-solid: #2b7fe0;
+  --ann-line: var(--hl-blue);
+  --ann-fill: var(--hl-blue-soft);
 }
 
 .pdf-hl-pink {
-  --ann-solid: #e0558f;
+  --ann-line: var(--hl-pink);
+  --ann-fill: var(--hl-pink-soft);
 }
 
 .pdf-hl-purple {
-  --ann-solid: #7c5ce0;
+  --ann-line: var(--hl-purple);
+  --ann-fill: var(--hl-purple-soft);
 }
 
-.pdf-hl-highlight.pdf-hl-yellow {
-  background: rgba(250, 204, 21, 0.55);
-}
-
-.pdf-hl-highlight.pdf-hl-green {
-  background: rgba(74, 222, 128, 0.48);
-}
-
-.pdf-hl-highlight.pdf-hl-blue {
-  background: rgba(96, 165, 250, 0.48);
-}
-
-.pdf-hl-highlight.pdf-hl-pink {
-  background: rgba(244, 114, 182, 0.45);
-}
-
-.pdf-hl-highlight.pdf-hl-purple {
-  background: rgba(167, 139, 250, 0.48);
+.pdf-hl-highlight {
+  background: var(--ann-fill);
 }
 
 .pdf-hl-underline,
@@ -2018,7 +2017,7 @@ em { font-style: italic; }
 }
 
 .pdf-hl-underline {
-  border-bottom: 2px solid var(--ann-solid, #e0b000);
+  border-bottom: 2px solid var(--ann-line, #fed144);
 }
 
 .pdf-hl-strikethrough::after {
@@ -2028,7 +2027,7 @@ em { font-style: italic; }
   right: 0;
   top: 50%;
   height: 2px;
-  background: var(--ann-solid, #e0b000);
+  background: var(--ann-line, #fed144);
   transform: translateY(-50%);
 }
 
@@ -2038,26 +2037,27 @@ em { font-style: italic; }
   height: 9px;
   border-radius: 50%;
   flex: none;
+  box-shadow: inset 0 0 0 1px rgba(27, 26, 23, 0.08);
 }
 
 .ann-dot.hl-yellow {
-  background: #f6d743;
+  background: var(--hl-yellow);
 }
 
 .ann-dot.hl-green {
-  background: #52c46d;
+  background: var(--hl-green);
 }
 
 .ann-dot.hl-blue {
-  background: #4f9bf0;
+  background: var(--hl-blue);
 }
 
 .ann-dot.hl-pink {
-  background: #ef7fb0;
+  background: var(--hl-pink);
 }
 
 .ann-dot.hl-purple {
-  background: #a78bfa;
+  background: var(--hl-purple);
 }
 
 /* Camada de texto do pdf.js (adaptada de pdf_viewer.css) para seleção de trechos. */
@@ -2113,7 +2113,8 @@ em { font-style: italic; }
 }
 
 .pdf-text-layer ::selection {
-  background: rgba(37, 99, 235, 0.3);
+  /* Tom claro do azul de marcação (o texto do canvas aparece por transparência). */
+  background: rgba(119, 192, 247, 0.38);
   color: transparent;
 }
 

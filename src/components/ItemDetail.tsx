@@ -435,6 +435,7 @@ export function ItemDetail({
       <div className="detail-top">
         <header className="d-head">
           <div className="d-kicker">
+            {onBack && <button type="button" className="d-close icon-btn" onClick={onBack} title="Fechar painel" aria-label="Fechar painel"><Icon name="x" size={15} /></button>}
             <button
               type="button"
               className={'d-star star-btn' + (isImportant ? ' on' : '')}

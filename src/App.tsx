@@ -10,7 +10,7 @@ import { ItemDetail } from './components/ItemDetail';
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
 const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 import { MatrixView } from './components/MatrixView';
-import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
+import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix } from './lib/matrix';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
@@ -125,11 +125,13 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const [modal, setModal] = useState<'add' | 'export' | 'settings' | null>(null);
+  const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'connect' | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
   const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
   const [sideOpen, setSideOpen] = useState(false);
+  const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('kalim-side-collapsed') === '1'; } catch { return false; } });
+  const toggleSide = () => setSideCollapsed((v) => { const n = !v; try { localStorage.setItem('kalim-side-collapsed', n ? '1' : '0'); } catch { /* ignora */ } return n; });
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
@@ -334,8 +336,7 @@ export default function App() {
     const owner = s.githubOwner.trim();
     const repo = s.githubRepo.trim();
     if (!s.githubToken.trim() || !owner || !repo) {
-      setModal('settings');
-      toast('info', 'Informe o token e o repositório do GitHub em Configurações para conectar.');
+      setModal('connect');
       return;
     }
     if (connecting || busyRef.current) return;
@@ -371,6 +372,41 @@ export default function App() {
       setConnecting(false);
     }
   }, [connecting, setLibraryBoth, toast]);
+
+  /** Entrada simples: com a chave, descobre o usuário, cria (se faltar) o repositório privado e conecta. */
+  const connectWithToken = useCallback(async (token: string): Promise<string | void> => {
+    const api = async (path: string, init?: RequestInit) =>
+      fetch('https://api.github.com' + path, {
+        ...init,
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      });
+    try {
+      const u = await api('/user');
+      if (u.status === 401) return 'Chave não aceita pelo GitHub.';
+      if (!u.ok) return 'Não consegui falar com o GitHub.';
+      const login: string = (await u.json()).login;
+      const name = settingsRef.current.githubRepo.trim() || 'kalim-biblioteca';
+      const owner = settingsRef.current.githubOwner.trim() || login;
+      const r = await api(`/repos/${owner}/${name}`);
+      if (r.status === 404) {
+        const c = await api('/user/repos', {
+          method: 'POST',
+          body: JSON.stringify({ name, private: true, auto_init: true, description: 'Biblioteca do Kalim' }),
+        });
+        if (!c.ok) return 'Não consegui criar o repositório. A chave precisa do acesso "repo".';
+      } else if (!r.ok) {
+        return 'Não consegui acessar o repositório.';
+      }
+      const next = { ...settingsRef.current, githubToken: token, githubOwner: owner, githubRepo: name, githubBranch: settingsRef.current.githubBranch || 'main' };
+      setSettings(next);
+      settingsRef.current = next;
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* ignora */ }
+      setModal(null);
+      await connectGitHub();
+    } catch {
+      return 'Sem conexão com o GitHub.';
+    }
+  }, [connectGitHub]);
 
   const disconnectGitHub = useCallback(async () => {
     const demo = new DemoStorage();
@@ -1481,7 +1517,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={'workspace' + (selectedId ? ' has-detail' : '') + (centerTab === 'matrix' ? ' is-matrix' : '')}>
+      <main className={'workspace' + (sideCollapsed ? ' side-collapsed' : '') + (selectedId ? ' has-detail' : '') + (centerTab === 'matrix' ? ' is-matrix' : '')}>
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
           <div className="side-mobile-head">
             <div className="brand">
@@ -1572,10 +1608,13 @@ export default function App() {
           </div>
 
           <div className="side-account">
+            <button type="button" className="icon-btn side-collapse" onClick={toggleSide} title={sideCollapsed ? 'Expandir barra' : 'Recolher barra'} aria-label={sideCollapsed ? 'Expandir barra' : 'Recolher barra'}>
+              <Icon name={sideCollapsed ? 'chevronRight' : 'chevronLeft'} size={16} />
+            </button>
             <button
               type="button"
               className={'account-btn ' + (mode === 'github' ? 'ok' : 'local')}
-              onClick={() => setStateOpen((v) => !v)}
+              onClick={() => (mode === 'github' ? setStateOpen((v) => !v) : void connectGitHub())}
               aria-expanded={stateOpen}
               aria-haspopup="menu"
               title={mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Conectar ao GitHub'}
@@ -1584,7 +1623,7 @@ export default function App() {
                 {mode === 'github' ? (settings.githubOwner || 'G').slice(0, 1).toUpperCase() : <Icon name="git" size={15} />}
               </span>
               <span className="account-text">
-                <b>{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar com GitHub'}</b>
+                <b>{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar'}</b>
                 <em>
                   {mode === 'github' ? (
                     <>
@@ -1818,34 +1857,38 @@ export default function App() {
             <b>{selectedIds.size}</b> selecionado{selectedIds.size > 1 ? 's' : ''}
           </div>
           <div className="bb-actions">
-            <button type="button" className="bb-btn" onClick={() => openExport('selected')} title="Exportar os selecionados">
-              <Icon name="download" size={14} /> Exportar
+            <button type="button" className="bb-btn" onClick={() => openExport('selected')} title="Exportar os selecionados" aria-label="Exportar">
+              <Icon name="download" size={16} />
             </button>
             <button
               type="button"
+              title="Adicionar tag"
+              aria-label="Adicionar tag"
               className={'bb-btn' + (bulkPanel === 'tag' ? ' active' : '')}
               onClick={() => setBulkPanel(bulkPanel === 'tag' ? null : 'tag')}
               aria-expanded={bulkPanel === 'tag'}
             >
-              <Icon name="tag" size={14} /> Adicionar tag
+              <Icon name="tag" size={16} />
             </button>
             <button
               type="button"
               className={'bb-btn' + (bulkPanel === 'folder' ? ' active' : '')}
               onClick={() => setBulkPanel(bulkPanel === 'folder' ? null : 'folder')}
               aria-expanded={bulkPanel === 'folder'}
+              title="Mover para pasta"
+              aria-label="Mover para pasta"
             >
-              <Icon name="folder" size={14} /> Mover para pasta
+              <Icon name="folder" size={16} />
             </button>
             <button
               type="button"
               className="bb-btn"
               onClick={() => void bulkSetStatus(bulkReadToggle)}
               disabled={saving || !selectedItems.length}
-              title={bulkReadToggle === 'read' ? 'Marcar selecionados como lidos' : 'Marcar selecionados como a ler'}
+              title={bulkReadToggle === 'read' ? 'Marcar como lidos' : 'Marcar como a ler'}
+              aria-label={bulkReadToggle === 'read' ? 'Marcar como lidos' : 'Marcar como a ler'}
             >
-              <Icon name={bulkReadToggle === 'read' ? 'check' : 'book'} size={14} />{' '}
-              {bulkReadToggle === 'read' ? 'Marcar lidos' : 'Marcar a ler'}
+              <Icon name={bulkReadToggle === 'read' ? 'check' : 'book'} size={16} />
             </button>
             <button
               type="button"
@@ -1854,8 +1897,10 @@ export default function App() {
                 if (selectedItems.length) setDeleteTarget({ kind: 'bulk', item: selectedItems[0], items: selectedItems });
               }}
               disabled={saving || !selectedItems.length}
+              title="Excluir"
+              aria-label="Excluir"
             >
-              <Icon name="trash" size={14} /> Excluir
+              <Icon name="trash" size={16} />
             </button>
           </div>
           {bulkPanel === 'tag' && (
@@ -1944,6 +1989,9 @@ export default function App() {
           onCancel={() => setModal(null)}
           onConfirm={runExport}
         />
+      )}
+      {modal === 'connect' && (
+        <ConnectModal onConnect={connectWithToken} onAdvanced={() => setModal('settings')} onClose={() => setModal(null)} />
       )}
       {modal === 'settings' && (
         <SettingsModal

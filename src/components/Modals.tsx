@@ -380,3 +380,60 @@ export function ConflictModal({ onReload, onOverwrite, onCancel }: ConflictModal
     </div>
   );
 }
+
+/* ------------------------------ Entrar com GitHub ------------------------------ */
+
+export const GITHUB_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo&description=Kalim';
+
+interface ConnectModalProps {
+  /** Recebe a chave; devolve uma mensagem de erro, ou nada quando deu certo. */
+  onConnect: (token: string) => Promise<string | void>;
+  onAdvanced: () => void;
+  onClose: () => void;
+}
+
+export function ConnectModal({ onConnect, onAdvanced, onClose }: ConnectModalProps) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function go() {
+    if (!token.trim() || busy) return;
+    setBusy(true);
+    setError('');
+    const msg = await onConnect(token.trim());
+    setBusy(false);
+    if (msg) setError(msg);
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal connect-modal" role="dialog" aria-modal="true" aria-label="Entrar com GitHub">
+        <button className="icon-btn connect-x" onClick={onClose} aria-label="Fechar"><Icon name="x" /></button>
+        <div className="connect-icon"><Icon name="git" size={26} /></div>
+        <a className="btn primary connect-step" href={GITHUB_TOKEN_URL} target="_blank" rel="noreferrer">
+          <span className="step-n">1</span> Gerar chave no GitHub <Icon name="external" size={14} />
+        </a>
+        <div className="connect-step paste">
+          <span className="step-n">2</span>
+          <input
+            className="input mono"
+            type="password"
+            placeholder="Colar a chave"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void go()}
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Chave do GitHub"
+          />
+          <button className="btn primary icon-only" onClick={() => void go()} disabled={!token.trim() || busy} aria-label="Conectar" title="Conectar">
+            {busy ? <Icon name="refresh" size={16} /> : <Icon name="check" size={16} />}
+          </button>
+        </div>
+        {error && <p className="connect-error">{error}</p>}
+        <button className="link-btn connect-adv" onClick={onAdvanced} title="Escolher outro repositório"><Icon name="settings" size={13} /></button>
+      </div>
+    </div>
+  );
+}

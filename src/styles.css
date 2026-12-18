@@ -3824,3 +3824,40 @@ select.d-type{border-radius:999px;border:0;background:#f3f4f6;padding:5px 12px;f
 
 .sec-meta.icon-only{display:flex;justify-content:flex-end;margin:0;padding:0;border:none;background:none}
 .d-fold .d-card{background:none!important;border:none!important;padding:0!important;box-shadow:none!important}
+
+/* ---- ajustes: menu dentro do painel, barras recolhíveis, cantos arredondados ---- */
+.copy-menu .more-pop{left:auto;right:0;min-width:230px;max-width:min(300px,calc(100vw - 32px))}
+.d-kicker{display:flex;align-items:center;gap:4px}
+.d-kicker .d-close{margin-right:auto}
+.d-type{max-width:100%;width:auto;min-width:150px;text-overflow:clip}
+.side-account{display:flex;align-items:center;gap:6px}
+.side-account .account-btn{flex:1;min-width:0}
+.side-collapse{flex:none}
+.workspace.side-collapsed{grid-template-columns:68px minmax(0,1fr) 430px}
+.workspace.side-collapsed:not(.has-detail){grid-template-columns:68px minmax(0,1fr) 0}
+.workspace.side-collapsed.is-matrix{grid-template-columns:68px minmax(0,1fr)}
+.side-collapsed .sidebar .side-item span,.side-collapsed .sidebar .side-item em,
+.side-collapsed .sidebar .side-group:not(:first-child),
+.side-collapsed .sidebar .account-text,.side-collapsed .sidebar .account-chev{display:none}
+.side-collapsed .sidebar .side-item{justify-content:center;padding-left:0;padding-right:0}
+.side-collapsed .sidebar .side-account{flex-direction:column}
+.side-collapsed .sidebar .account-btn{flex:none;padding:6px}
+.item-row{border-radius:12px;margin:0 8px}
+.tbl-head{margin:0 8px}
+.bulk-bar{border-radius:999px}
+.bb-btn{border-radius:999px;padding:8px 10px}
+.btn,.input,.icon-btn,.side-item,select{border-radius:12px}
+.bb-count{padding-right:6px}
+
+.connect-modal{width:min(380px,calc(100vw - 32px));padding:28px 24px 20px;display:flex;flex-direction:column;gap:12px;position:relative;align-items:stretch}
+.connect-x{position:absolute;top:10px;right:10px}
+.connect-icon{align-self:center;width:52px;height:52px;border-radius:999px;background:#f1f3f6;display:grid;place-items:center;color:var(--ink);margin-bottom:6px}
+.connect-step{display:flex;align-items:center;gap:10px;justify-content:flex-start;text-decoration:none}
+.connect-step.btn{padding:12px 16px;font-size:14px;border-radius:14px}
+.connect-step.paste{padding:0}
+.connect-step.paste .input{flex:1;min-width:0;border-radius:14px;padding:11px 14px}
+.step-n{width:22px;height:22px;border-radius:999px;background:rgba(255,255,255,.22);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none}
+.connect-step.paste .step-n{background:#eef0f3;color:var(--muted)}
+.btn.icon-only{padding:10px;border-radius:14px;flex:none}
+.connect-error{margin:0;color:var(--danger-dark);font-size:13px;text-align:center}
+.connect-adv{align-self:center;color:var(--muted)}

@@ -13,6 +13,7 @@ import { analyzePaste } from '../src/lib/importers';
 import { abntCitation, citationKeyFor } from '../src/lib/citations';
 import { facetCounts, matchesFacets, matchesQuery, parseQuery, type FacetKey } from '../src/lib/search';
 import { flattenOutline, searchPages } from '../src/lib/pdfnav';
+import { extractReferencesFromText, hasReferencesHeading } from '../src/lib/pdfrefs';
 import {
   abstractFromInvertedIndex,
   canonicalPdfName,
@@ -1040,3 +1041,86 @@ describe('nomes de PDF e correção de caixa do título', () => {
     expect(fixTitleCase('Título já normal')).toBe('Título já normal');
   });
 });
+
+describe('referências extraídas do PDF', () => {
+  it('extrai lista numerada, junta linhas quebradas e ignora números de página e cabeçalhos repetidos', () => {
+    const text = [
+      'ARTIGO ORIGINAL',
+      'Introdução ao tema estudado.',
+      'REFERÊNCIAS',
+      '[1] ZUPIC, I.; ČATER, T. Bibliometric methods in management and organization.',
+      'Organizational Research Methods, v. 18, n. 3, p. 429-472, 2015.',
+      '[2] ARIA, M.; CUCCURULLO, C. bibliometrix: An R-tool for comprehensive',
+      'science mapping analysis. Journal of Informetrics, v. 11, n. 4, p. 959-975, 2017.',
+      '12',
+      'References',
+      '[3] VAN ECK, N. J.; WALTMAN, L. Software survey: VOSviewer. Scientometrics, v. 84, p. 523-538, 2010.',
+    ].join('\n');
+    const refs = extractReferencesFromText(text);
+    expect(refs).toHaveLength(3);
+    expect(refs[0]).toContain('ZUPIC, I.; ČATER, T. Bibliometric methods');
+    expect(refs[0]).toContain('Organizational Research Methods, v. 18, n. 3, p. 429-472, 2015.');
+    expect(refs[1]).toContain('science mapping analysis. Journal of Informetrics');
+    expect(refs[2]).toContain('VAN ECK, N. J.; WALTMAN, L. Software survey');
+  });
+
+  it('separa referências no estilo autor-data sem confundir a linha do periódico com um novo item', () => {
+    const text = [
+      'REFERÊNCIAS BIBLIOGRÁFICAS',
+      'ALVES, M. A. (2020). Formação docente e práticas pedagógicas.',
+      'Revista Brasileira de Educação, 25(3), 45-67.',
+      'BORGES, C. (2021). Outro artigo importante sobre currículo.',
+      'Cadernos de Pesquisa, 51, 1-20.',
+      'SOUZA, R. B.; LIMA, T. C. Formação de professores no Brasil. Campinas: Papirus, 2019.',
+    ].join('\n');
+    const refs = extractReferencesFromText(text);
+    expect(refs).toHaveLength(3);
+    expect(refs[0]).toBe('ALVES, M. A. (2020). Formação docente e práticas pedagógicas. Revista Brasileira de Educação, 25(3), 45-67.');
+    expect(refs[1]).toContain('BORGES, C. (2021). Outro artigo importante sobre currículo.');
+    expect(refs[1]).toContain('Cadernos de Pesquisa, 51, 1-20.');
+    expect(refs[2]).toContain('SOUZA, R. B.; LIMA, T. C.');
+  });
+
+  it('usa parágrafos separados por linha em branco e aceita lista compacta entre colchetes', () => {
+    const paragraphs = [
+      'References',
+      '',
+      'ARIA, M., & CUCCURULLO, C. (2017). bibliometrix: An R-tool for comprehensive science mapping analysis. Journal of Informetrics, 11(4), 959-975.',
+      '',
+      'VAN ECK, N. J., & WALTMAN, L. (2010). Software survey: VOSviewer, a computer program for bibliometric mapping. Scientometrics, 84, 523-538.',
+      '',
+      'ZUPIC, I., & ČATER, T. (2015). Bibliometric methods in management and organization. Organizational Research Methods, 18(3), 429-472.',
+    ].join('\n');
+    expect(extractReferencesFromText(paragraphs)).toHaveLength(3);
+
+    const inline = 'References\n[1] Aria, M. (2017). bibliometrix. Journal of Informetrics, 11(4), 959-975. [2] Van Eck, N. J. (2010). VOSviewer. Scientometrics, 84, 523-538. [3] Zupic, I. (2015). Bibliometric methods. Organizational Research Methods, 18(3), 429-472.';
+    const refs = extractReferencesFromText(inline);
+    expect(refs).toHaveLength(3);
+    expect(refs[0]).toContain('bibliometrix');
+    expect(refs[2]).toContain('Zupic');
+  });
+
+  it('remove rodapé de página que se mistura ao fim de uma referência', () => {
+    const text = [
+      'References',
+      '[1] Hammami, K.; Souissi, Y. Extremophilic bacterium Halomonas desertis G11. Front. Bioeng. 2022, 10, 878843.',
+      'https://doi.org/10.3390/microorganisms14071550 Microorganisms 2026, 14, 1550 23 of 26',
+      '[2] Vuong, P.; Lim, D. J. Developing bioprospecting strategies for bioplastics. Front. Microbiol. 2021, 12, 697309.',
+      '24 of 26',
+    ].join('\n');
+    const refs = extractReferencesFromText(text);
+    expect(refs).toHaveLength(2);
+    expect(refs[0]).toMatch(/^Hammami, K\.; Souissi, Y\./);
+    expect(refs[0]).toContain('Front. Bioeng. 2022, 10, 878843.');
+    expect(refs[1]).toContain('Vuong, P.; Lim, D. J.');
+    expect(refs.join(' ')).not.toContain('of 26');
+  });
+
+  it('não devolve nada sem seção de referências ou sem entradas válidas', () => {
+    expect(extractReferencesFromText('Introdução. Método. Resultados e discussão.')).toEqual([]);
+    expect(extractReferencesFromText('References\nEste artigo discute apenas o tema, sem lista bibliográfica.')).toEqual([]);
+    expect(hasReferencesHeading('Texto da página\nREFERENCES')).toBe(true);
+    expect(hasReferencesHeading('Texto da página com a palavra references no meio da frase')).toBe(false);
+  });
+});
+

@@ -95,6 +95,8 @@ interface ItemDetailProps {
   busy: boolean;
   onSave: (item: Item) => Promise<boolean>;
   onEnrich: (item: Item) => Promise<void>;
+  /** Extrai as referências bibliográficas do texto dos PDFs anexados e salva no item. */
+  onExtractPdfRefs?: (item: Item) => Promise<void> | void;
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
   onOpenAttachment: (item: Item, attachment: Attachment, page?: number) => void;
@@ -115,6 +117,7 @@ export function ItemDetail({
   busy,
   onSave,
   onEnrich,
+  onExtractPdfRefs,
   onDelete,
   onRemoveAttachment,
   onOpenAttachment,
@@ -134,7 +137,9 @@ export function ItemDetail({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [extractingRefs, setExtractingRefs] = useState(false);
   const [showAllRefs, setShowAllRefs] = useState(false);
+  const [showAllPdfRefs, setShowAllPdfRefs] = useState(false);
   const [folderInput, setFolderInput] = useState('');
   const [tab, setTab] = useState<DetailTab>('ficha');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -164,7 +169,16 @@ export function ItemDetail({
     // Marcações salvas no leitor de PDF não descartam um rascunho em edição.
     // Um recarregamento explícito do GitHub (resetToken) descarta o rascunho.
     if (!externalReset && item && current && current.id === item.id && dirtyRef.current) {
-      setDraft((d) => (d ? { ...d, annotations: item.annotations ?? [] } : d));
+      setDraft((d) =>
+        d
+          ? {
+              ...d,
+              annotations: item.annotations ?? [],
+              pdfReferences: item.pdfReferences ?? [],
+              pdfRefsExtractedAt: item.pdfRefsExtractedAt,
+            }
+          : d,
+      );
       return;
     }
     setDraft(item);
@@ -174,6 +188,7 @@ export function ItemDetail({
     setTagsText(item ? keywordsToText(item.tags) : '');
     setDirty(false);
     setShowAllRefs(false);
+    setShowAllPdfRefs(false);
   }, [item?.id, item?.modified, resetToken]);
 
   if (!item || !draft) {
@@ -230,6 +245,16 @@ export function ItemDetail({
     }
   }
 
+  async function handleExtractPdfRefs() {
+    if (!onExtractPdfRefs || extractingRefs || busy) return;
+    setExtractingRefs(true);
+    try {
+      await onExtractPdfRefs(item as Item);
+    } finally {
+      setExtractingRefs(false);
+    }
+  }
+
   const savedItem = item;
 
   function discard() {
@@ -257,6 +282,8 @@ export function ItemDetail({
     typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
   const references = draft.references ?? [];
   const refsShown = showAllRefs ? references : references.slice(0, 25);
+  const pdfRefs = draft.pdfReferences ?? [];
+  const pdfRefsShown = showAllPdfRefs ? pdfRefs : pdfRefs.slice(0, 25);
   const displayTitle = draft.title || 'Sem título';
 
   function addTag(raw: string) {
@@ -739,6 +766,58 @@ export function ItemDetail({
             ) : (
               <p className="hint">Sem classificação temática. Use “Buscar metadados” para completar.</p>
             )}
+
+            <section className="d-card d-stack">
+              <div className="d-pane-head">
+                <h4 className="d-card-title">
+                  Referências extraídas do PDF <em>{pdfRefs.length}</em>
+                </h4>
+                {draft.attachments.length > 0 && onExtractPdfRefs && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void handleExtractPdfRefs()}
+                    disabled={busy || enriching || extractingRefs}
+                    title="Ler a seção de referências do texto do PDF anexado"
+                  >
+                    <Icon name={extractingRefs ? 'refresh' : draft.pdfRefsExtractedAt ? 'refresh' : 'sparkles'} size={13} />{' '}
+                    {extractingRefs
+                      ? 'Extraindo…'
+                      : draft.pdfRefsExtractedAt
+                        ? 'Reextrair do PDF'
+                        : 'Extrair referências'}
+                  </button>
+                )}
+              </div>
+              {pdfRefs.length ? (
+                <>
+                  <ol className="ref-list numbered pdf-refs-list">
+                    {pdfRefsShown.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ol>
+                  {pdfRefs.length > 25 && (
+                    <button type="button" className="link-btn" onClick={() => setShowAllPdfRefs((v) => !v)}>
+                      {showAllPdfRefs ? 'Mostrar menos' : `Mostrar todas (${pdfRefs.length})`}
+                    </button>
+                  )}
+                  {draft.pdfRefsExtractedAt && (
+                    <p className="hint">
+                      Extraídas do PDF em {new Date(draft.pdfRefsExtractedAt).toLocaleDateString('pt-BR')}. Para ver todas as
+                      referências de todos os artigos de uma vez, abra a aba <b>Referências</b> no topo do painel central.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="hint">
+                  {draft.attachments.length === 0
+                    ? 'Anexe um PDF para extrair as referências bibliográficas de dentro dele.'
+                    : draft.pdfRefsExtractedAt
+                      ? 'Nenhuma seção “Referências”/“References” com texto pesquisável foi encontrada neste PDF.'
+                      : 'Ainda não extraídas. Clique em “Extrair referências” para ler a seção de referências do PDF.'}
+                </p>
+              )}
+            </section>
 
             <section className="d-card d-stack">
               <h4 className="d-card-title">Referências citadas <em>{references.length}</em></h4>

@@ -9,6 +9,7 @@ import { ItemDetail } from './components/ItemDetail';
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
 const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 import { MatrixView } from './components/MatrixView';
+import { ReferencesView } from './components/ReferencesView';
 import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix, collectAnnotationTags } from './lib/matrix';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
@@ -121,7 +122,7 @@ export default function App() {
   const [modal, setModal] = useState<'add' | 'export' | 'settings' | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
+  const [centerTab, setCenterTab] = useState<'library' | 'matrix' | 'references'>('library');
   const [sideOpen, setSideOpen] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
@@ -598,6 +599,7 @@ export default function App() {
     async (files: File[]) => {
       await runBusy('Processando PDF(s)…', async () => {
         const { extractPdfInfo } = await import('./lib/pdf');
+        const { extractReferencesFromPdf } = await import('./lib/pdfrefs');
         let added = 0;
         let attached = 0;
         let failed = 0;
@@ -617,14 +619,35 @@ export default function App() {
             const doi = info.doi ? normalizeDoi(info.doi) || info.doi : '';
             const existing = doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null;
 
+            // Tenta extrair as referências bibliográficas do texto do PDF (sem impedir o upload se falhar).
+            let pdfRefs: string[] = [];
+            let pdfRefsAt = '';
+            try {
+              setBusy(`Extraindo referências do PDF ${i + 1}/${files.length}…`);
+              const res = await extractReferencesFromPdf(file);
+              pdfRefs = res.references;
+              pdfRefsAt = nowIso();
+            } catch {
+              pdfRefs = [];
+            }
+
             if (existing) {
               setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
               // Renomeia no repositório com a chave do artigo (ex.: zupic2015bibliometric-a1b2c3d4.pdf).
               const att = await adapter.uploadPdf(file, canonicalPdfName(existing, file.name));
+              const mergedRefs = uniqueStrings([...(existing.pdfReferences ?? []), ...pdfRefs]);
               const result = await commit((lib) => ({
                 ...lib,
                 items: lib.items.map((it) =>
-                  it.id === existing.id ? { ...it, attachments: [...it.attachments, att], modified: nowIso() } : it,
+                  it.id === existing.id
+                    ? {
+                        ...it,
+                        attachments: [...it.attachments, att],
+                        pdfReferences: mergedRefs,
+                        pdfRefsExtractedAt: pdfRefsAt || it.pdfRefsExtractedAt,
+                        modified: nowIso(),
+                      }
+                    : it,
                 ),
               }));
               if (result === 'ok') {
@@ -661,7 +684,7 @@ export default function App() {
             }
             setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
             const att = await adapter.uploadPdf(file, canonicalPdfName(final, file.name));
-            final = { ...final, attachments: [att] };
+            final = { ...final, attachments: [att], pdfReferences: pdfRefs, pdfRefsExtractedAt: pdfRefsAt || undefined };
             const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
             if (result === 'ok') {
               added++;
@@ -772,6 +795,126 @@ export default function App() {
     setSideOpen(false);
     setStateOpen(false);
   }, []);
+
+  const openReferences = useCallback(() => {
+    setSelectedId(null);
+    setCenterTab('references');
+    setSideOpen(false);
+    setStateOpen(false);
+  }, []);
+
+  const openItemFromReferences = useCallback((itemId: string) => {
+    setCenterTab('library');
+    setSelectedId(itemId);
+    setSideOpen(false);
+  }, []);
+
+  const extractPdfRefsForItem = useCallback(
+    async (item: Item): Promise<void> => {
+      await runBusy('Extraindo referências do PDF…', async () => {
+        const adapter = storageRef.current;
+        if (!adapter) return;
+        const atts = item.attachments.filter((a) => a.repoPath || a.fileId);
+        if (!atts.length) {
+          toast('info', 'Este item não tem PDF anexado.');
+          return;
+        }
+        const { extractReferencesFromPdf } = await import('./lib/pdfrefs');
+        let refs: string[] = [];
+        let read = 0;
+        for (const att of atts) {
+          try {
+            const blob = await adapter.getAttachmentBlob(att);
+            const res = await extractReferencesFromPdf(blob);
+            refs = uniqueStrings([...refs, ...res.references]);
+            read++;
+          } catch {
+            // tenta o próximo anexo
+          }
+        }
+        if (!read) {
+          toast('error', 'Não foi possível ler o PDF anexado.');
+          return;
+        }
+        const at = nowIso();
+        const result = await commit((lib) => ({
+          ...lib,
+          items: lib.items.map((it) =>
+            it.id === item.id ? { ...it, pdfReferences: refs, pdfRefsExtractedAt: at, modified: at } : it,
+          ),
+        }));
+        if (result === 'ok') {
+          toast(
+            refs.length ? 'success' : 'info',
+            refs.length
+              ? `${refs.length.toLocaleString('pt-BR')} referência(s) extraída(s) do PDF.`
+              : 'Nenhuma seção de referências encontrada no PDF.',
+          );
+        }
+      });
+    },
+    [commit, runBusy, toast],
+  );
+
+  const extractAllPdfRefs = useCallback(async () => {
+    await runBusy('Extraindo referências dos PDFs…', async () => {
+      const adapter = storageRef.current;
+      if (!adapter) return;
+      const targets = libraryRef.current.items.filter((it) => it.attachments.length > 0);
+      if (!targets.length) {
+        toast('info', 'Nenhum PDF anexado na biblioteca.');
+        return;
+      }
+      const { extractReferencesFromPdf } = await import('./lib/pdfrefs');
+      const updates = new Map<string, { refs: string[]; at: string }>();
+      let failed = 0;
+      let totalRefs = 0;
+      for (let i = 0; i < targets.length; i++) {
+        const it = targets[i];
+        const atts = it.attachments.filter((a) => a.repoPath || a.fileId);
+        if (!atts.length) {
+          failed++;
+          continue;
+        }
+        setBusy(`Extraindo referências ${i + 1}/${targets.length}: ${(it.title || 'Sem título').slice(0, 40)}…`);
+        let refs: string[] = [];
+        let ok = false;
+        for (const att of atts) {
+          try {
+            const blob = await adapter.getAttachmentBlob(att);
+            const res = await extractReferencesFromPdf(blob);
+            refs = uniqueStrings([...refs, ...res.references]);
+            ok = true;
+          } catch {
+            // tenta o próximo anexo
+          }
+        }
+        if (!ok) {
+          failed++;
+          continue;
+        }
+        updates.set(it.id, { refs, at: nowIso() });
+        totalRefs += refs.length;
+      }
+      if (!updates.size) {
+        toast('error', 'Não foi possível ler os PDFs anexados.');
+        return;
+      }
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) => {
+          const u = updates.get(it.id);
+          return u ? { ...it, pdfReferences: u.refs, pdfRefsExtractedAt: u.at, modified: u.at } : it;
+        }),
+      }));
+      if (result === 'ok') {
+        toast(
+          'success',
+          `${updates.size} PDF(s) processado(s) · ${totalRefs.toLocaleString('pt-BR')} referência(s) extraída(s)${failed ? ` · ${failed} falha(s)` : ''}.`,
+        );
+      }
+    });
+  }, [commit, runBusy, toast]);
 
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
     const adapter = storageRef.current;
@@ -946,6 +1089,15 @@ export default function App() {
 
   const annotationTags = useMemo(() => collectAnnotationTags(library.items), [library]);
   const matrixStats = useMemo(() => buildMatrix(library.items), [library]);
+  const pdfRefsStats = useMemo(() => {
+    let total = 0;
+    let pending = 0;
+    for (const it of library.items) {
+      total += (it.pdfReferences ?? []).length;
+      if (it.attachments.length > 0 && !it.pdfRefsExtractedAt) pending++;
+    }
+    return { total, pending };
+  }, [library]);
 
   /* ----------------------------- filtros e seleção ----------------------------- */
 
@@ -1297,7 +1449,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={'workspace' + (selectedId ? ' has-detail' : '') + (centerTab === 'matrix' ? ' is-matrix' : '')}>
+      <main className={'workspace' + (selectedId ? ' has-detail' : '') + (centerTab !== 'library' ? ' is-wide' : '')}>
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
           <div className="side-mobile-head">
             <div className="brand">
@@ -1384,6 +1536,16 @@ export default function App() {
                   <Icon name="columns" size={15} />
                   <span>Matriz de trechos</span>
                   <em>{matrixStats.totalTagged}</em>
+                </button>
+                <button
+                  type="button"
+                  className={'side-item' + (centerTab === 'references' && !selectedId ? ' active' : '')}
+                  onClick={openReferences}
+                  title="Referências bibliográficas extraídas dos PDFs anexados"
+                >
+                  <Icon name="quote" size={15} />
+                  <span>Referências</span>
+                  <em>{pdfRefsStats.total}</em>
                 </button>
               </nav>
             </div>
@@ -1533,6 +1695,16 @@ export default function App() {
             >
               <Icon name="columns" size={14} /> Síntese
               {matrixStats.totalTagged > 0 && <em>{matrixStats.totalTagged}</em>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerTab === 'references'}
+              className={'view-tab' + (centerTab === 'references' ? ' active' : '')}
+              onClick={openReferences}
+            >
+              <Icon name="quote" size={14} /> Referências
+              {pdfRefsStats.total > 0 && <em>{pdfRefsStats.total}</em>}
             </button>
           </div>
 
@@ -1838,8 +2010,16 @@ export default function App() {
             })}
           </div>
             </>
-          ) : (
+          ) : centerTab === 'matrix' ? (
             <MatrixView embedded items={library.items} onClose={() => setCenterTab('library')} onOpenExcerpt={openExcerpt} />
+          ) : (
+            <ReferencesView
+              items={library.items}
+              busyLabel={busy}
+              onOpenItem={openItemFromReferences}
+              onExtract={() => void extractAllPdfRefs()}
+              onBack={() => setCenterTab('library')}
+            />
           )}
         </section>
 
@@ -1851,6 +2031,7 @@ export default function App() {
           busy={!!busy}
           onSave={saveItem}
           onEnrich={handleSingleEnrich}
+          onExtractPdfRefs={extractPdfRefsForItem}
           onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
           onOpenAttachment={openAttachment}

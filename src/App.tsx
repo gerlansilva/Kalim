@@ -129,6 +129,8 @@ export default function App() {
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [pdfDragOver, setPdfDragOver] = useState(false);
+  const pdfDragDepth = useRef(0);
   const [bulkPanel, setBulkPanel] = useState<'tag' | 'folder' | null>(null);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
@@ -643,7 +645,8 @@ export default function App() {
   /* --------------------------------- adicionar --------------------------------- */
 
   const addByDois = useCallback(
-    async (input: string) => {
+    async (input: string, opts?: { fetchPdf?: boolean }) => {
+      const fetchOa = opts?.fetchPdf !== false;
       const candidates: string[] = [];
       const seen = new Set<string>();
       for (const token of input.split(/[\s,]+/)) {
@@ -668,18 +671,54 @@ export default function App() {
       }
       await runBusy('Buscando metadados…', async () => {
         let added = 0;
+        let attachedExisting = 0;
+        let pdfAdded = 0;
+        let pdfBlocked = 0;
         let duplicates = 0;
         let failed = 0;
         let lastError = '';
         let lastAddedId = '';
+        const findPdfMod = fetchOa ? await import('./lib/findpdf') : null;
         for (let i = 0; i < candidates.length; i++) {
           const raw = candidates[i];
           const norm = normalizeDoi(raw) || raw;
-          setBusy(`Buscando metadados (${i + 1}/${candidates.length})…`);
-          if (findDuplicate(libraryRef.current.items, { doi: norm } as Item)) {
-            duplicates++;
+          const adapter = storageRef.current;
+          const fresh = libraryRef.current.items.find((it) => normalizeDoi(it.doi) === norm) ?? null;
+          if (fresh) {
+            let attached = false;
+            const hasPdf = fresh.attachments.some((a) => Boolean(a.fileId || a.repoPath));
+            if (findPdfMod && adapter && !hasPdf) {
+              try {
+                setBusy(`Buscando PDF de acesso aberto para item existente (${i + 1}/${candidates.length})…`);
+                const r = await findPdfMod.findPdf(fresh, settingsRef.current.mailto);
+                if (r.file) {
+                  setBusy(`Enviando PDF (${i + 1}/${candidates.length})…`);
+                  const att = await adapter.uploadPdf(r.file, canonicalPdfName(fresh, r.file.name));
+                  const result = await commit((lib) => ({
+                    ...lib,
+                    items: lib.items.map((it) =>
+                      it.id === fresh.id ? { ...it, attachments: [...it.attachments, att], modified: nowIso() } : it,
+                    ),
+                  }));
+                  if (result === 'ok') {
+                    attachedExisting++;
+                    lastAddedId = fresh.id;
+                    attached = true;
+                  } else if (result === 'conflict') {
+                    duplicates++;
+                    break;
+                  }
+                } else if (r.page) {
+                  pdfBlocked++;
+                }
+              } catch {
+                // sem PDF de acesso aberto: segue como duplicado
+              }
+            }
+            if (!attached) duplicates++;
             continue;
           }
+          setBusy(`Buscando metadados (${i + 1}/${candidates.length})…`);
           const seedItem: Item = {
             id: uid(),
             itemType: 'journalArticle',
@@ -708,10 +747,29 @@ export default function App() {
           };
           try {
             const enriched = await enrichItem(seedItem, enrichSettings());
-            const result = await commit((lib) => ({ ...lib, items: [...lib.items, enriched] }));
+            let final = enriched;
+            let gotPdf = false;
+            if (findPdfMod && adapter) {
+              try {
+                setBusy(`Buscando PDF de acesso aberto (${i + 1}/${candidates.length})…`);
+                const r = await findPdfMod.findPdf(enriched, settingsRef.current.mailto);
+                if (r.file) {
+                  setBusy(`Enviando PDF (${i + 1}/${candidates.length})…`);
+                  const att = await adapter.uploadPdf(r.file, canonicalPdfName(enriched, r.file.name));
+                  final = { ...enriched, attachments: [att] };
+                  gotPdf = true;
+                } else if (r.page) {
+                  pdfBlocked++;
+                }
+              } catch {
+                // adiciona só os metadados
+              }
+            }
+            const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
             if (result === 'ok') {
               added++;
-              lastAddedId = enriched.id;
+              if (gotPdf) pdfAdded++;
+              lastAddedId = final.id;
             } else if (result === 'conflict' || result === 'error') {
               if (result === 'error') failed++;
               break;
@@ -721,12 +779,21 @@ export default function App() {
             lastError = e instanceof Error ? e.message : '';
           }
         }
-        if (added) {
+        if (added || attachedExisting) {
           if (lastAddedId) setSelectedId(lastAddedId);
-          toast(
-            'success',
-            `${added} item(ns) adicionado(s)${duplicates ? `, ${duplicates} duplicado(s)` : ''}${failed ? `, ${failed} falha(s)` : ''}.${failed && lastError ? ' ' + lastError : ''}`,
-          );
+          const parts: string[] = [];
+          if (added) parts.push(`${added} item(ns) adicionado(s)`);
+          if (attachedExisting) parts.push(`${attachedExisting} PDF(s) anexado(s) a item(ns) existente(s)`);
+          if (pdfAdded) parts.push(`${pdfAdded} com PDF`);
+          if (duplicates) parts.push(`${duplicates} duplicado(s)`);
+          if (failed) parts.push(`${failed} falha(s)`);
+          let message = parts.join(', ') + '.';
+          if (fetchOa && pdfAdded === 0 && attachedExisting === 0 && added > 0) {
+            message += pdfBlocked
+              ? ' O PDF de acesso aberto existe, mas o site bloqueou o download automático; use “Buscar PDF” no item para abrir a página.'
+              : ' Nenhum PDF de acesso aberto encontrado.';
+          }
+          toast('success', message + (failed && lastError ? ' ' + lastError : ''));
         } else if (duplicates && !failed) {
           toast('info', `${duplicates} DOI(s) já estavam na biblioteca.`);
         } else if (failed) {
@@ -868,6 +935,45 @@ export default function App() {
       });
     },
     [commit, enrichSettings, runBusy, toast, attachTo, openDoc],
+  );
+
+  /* Arraste e solte PDFs em qualquer lugar do app (fora dos modais). */
+  const dragHasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const dragInsideModal = (e: React.DragEvent) => Boolean((e.target as HTMLElement | null)?.closest?.('.modal-backdrop'));
+  const onAppDragEnter = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    e.preventDefault();
+    pdfDragDepth.current += 1;
+    setPdfDragOver(true);
+  }, []);
+  const onAppDragOver = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
+  const onAppDragLeave = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    pdfDragDepth.current = Math.max(0, pdfDragDepth.current - 1);
+    if (!pdfDragDepth.current) setPdfDragOver(false);
+  }, []);
+  const onAppDrop = useCallback(
+    (e: React.DragEvent) => {
+      if (!dragHasFiles(e) || dragInsideModal(e)) return;
+      e.preventDefault();
+      pdfDragDepth.current = 0;
+      setPdfDragOver(false);
+      const all = Array.from(e.dataTransfer.files ?? []);
+      const pdfs = all.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+      if (!pdfs.length) {
+        toast('info', 'Solte arquivos PDF para adicionar à biblioteca.');
+        return;
+      }
+      if (pdfs.length < all.length) {
+        toast('info', `${all.length - pdfs.length} arquivo(s) ignorado(s): só PDFs são aceitos.`);
+      }
+      void addPdfs(pdfs);
+    },
+    [addPdfs, toast],
   );
 
   const importItems = useCallback(
@@ -1610,7 +1716,13 @@ export default function App() {
   const bulkReadToggle: 'read' | 'toRead' = selectedItems.some((it) => (it.readingStatus ?? 'toRead') !== 'read') ? 'read' : 'toRead';
 
   return (
-    <div className={'app' + (selectedIds.size ? ' has-bulk' : '')}>
+    <div
+      className={'app' + (selectedIds.size ? ' has-bulk' : '') + (pdfDragOver ? ' pdf-dragging' : '')}
+      onDragEnter={onAppDragEnter}
+      onDragOver={onAppDragOver}
+      onDragLeave={onAppDragLeave}
+      onDrop={onAppDrop}
+    >
       <header className="topbar">
         <button
           type="button"
@@ -2502,6 +2614,16 @@ export default function App() {
             }
           }}
         />
+      )}
+
+      {pdfDragOver && (
+        <div className="pdf-drop-overlay" aria-hidden="true">
+          <div className="pdf-drop-card">
+            <Icon name="file" size={30} />
+            <b>Solte os PDFs para adicionar à biblioteca</b>
+            <span>O DOI, o título, os autores, o ano e as referências são reconhecidos automaticamente.</span>
+          </div>
+        </div>
       )}
 
       {busy && (

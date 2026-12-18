@@ -26,7 +26,7 @@ export async function fetchPdfFile(url: string, name: string, ms = 20000): Promi
 }
 
 /** Procura uma cópia aberta do artigo (OpenAlex já gravado, depois Unpaywall) e tenta baixar. */
-export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, mailto = ''): Promise<FindPdfResult> {
+export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'> & { url?: string }, mailto = ''): Promise<FindPdfResult> {
   const name = (item.title || 'artigo').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 80) + '.pdf';
   const pdfs: string[] = [];
   const pages: string[] = [];
@@ -36,7 +36,14 @@ export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, 
   add(pdfs, item.openAccess?.pdfUrl);
   add(pages, item.openAccess?.url);
   const doi = (item.doi || '').trim();
-  if (doi) {
+  // arXiv costuma ser a única cópia aberta de preprints e permite baixar o PDF direto no navegador.
+  const arxiv = /^10\.48550\/arxiv\.(.+)$/i.exec(doi) || /arxiv\.org\/(?:abs|pdf)\/([^?#]+)/i.exec(item.url || '');
+  if (arxiv) {
+    const id = arxiv[1].replace(/^arxiv\./i, '').replace(/\.pdf$/i, '');
+    add(pdfs, `https://arxiv.org/pdf/${id}`);
+    add(pages, `https://arxiv.org/abs/${id}`);
+  }
+  if (doi && !arxiv) {
     try {
       const email = mailto.trim() || 'kalim@users.noreply.github.com';
       const r = await fetch(`https://api.unpaywall.org/v2/${encodeURIComponent(doi)}?email=${encodeURIComponent(email)}`);

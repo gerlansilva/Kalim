@@ -24,6 +24,16 @@ describe('buscar PDF', () => {
     expect(r.file).toBeUndefined();
     expect(r.page).toBe('https://oa.test/a.pdf');
   });
+  it('baixa direto do arXiv quando o DOI é do arXiv', async () => {
+    const fetchMock = vi.fn(async (u: string) => {
+      if (u.startsWith('https://arxiv.org/pdf/1706.03762')) return new Response(pdfBytes);
+      throw new TypeError('não deveria consultar Unpaywall');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const r = await findPdf({ doi: '10.48550/arXiv.1706.03762', title: 'Attention Is All You Need' });
+    expect(r.file?.name).toBe('Attention Is All You Need.pdf');
+    expect(fetchMock).toHaveBeenCalledWith('https://arxiv.org/pdf/1706.03762', expect.anything());
+  });
   it('sem PDF aberto cai no DOI', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
     expect((await findPdf({ doi: '10.1/x', title: 'T' })).page).toBe('https://doi.org/10.1/x');

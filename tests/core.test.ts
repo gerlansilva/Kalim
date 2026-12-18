@@ -421,6 +421,14 @@ describe('enriquecimento', () => {
     expect(out.enrichmentSources).toEqual(['crossref', 'europepmc', 'openalex']);
   });
 
+  it('remove tags HTML do título vindo da Crossref (ex.: <scp>)', () => {
+    const out = mergeEnriched(baseItem({ title: 'rascunho' }), {
+      crossref: { ...crossrefFixture, title: ['International Association for Statistical Education (<scp>IASE</scp>)'] },
+      openalex: null,
+    });
+    expect(out.title).toBe('International Association for Statistical Education (IASE)');
+  });
+
   it('usa o resumo do Europe PMC quando a Crossref não traz resumo e descarta resumo antigo de origem incerta', () => {
     const noAbstract = { ...crossrefFixture, abstract: undefined } as any;
     const withEpmc = mergeEnriched(baseItem({ abstract: 'texto gerado por IA', abstractSource: undefined, keywords: [] }), {

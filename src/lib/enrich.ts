@@ -89,7 +89,7 @@ export function mergeEnriched(item: Item, input: MergeInput): Item {
 
   const crTitle = cr ? cleanText(Array.isArray(cr.title) ? cr.title[0] : cr.title) : '';
   const oaTitle = oa ? cleanText(oa.title || oa.display_name || '') : '';
-  base.title = crTitle || oaTitle || item.title;
+  base.title = stripHtml(crTitle) || stripHtml(oaTitle) || item.title;
 
   const crAuthors = cr ? crossrefAuthors(cr) : [];
   const oaAuthors = oa ? openalexAuthors(oa) : [];
@@ -309,7 +309,7 @@ export async function enrichItem(item: Item, settings: EnrichSettings, options: 
     const needCr = true;
     const [oaRes, crRes, epmcRes] = await Promise.allSettled([
       needOa ? openalexWorkByDoi(doi, settings.mailto) : Promise.resolve(oa),
-      needCr ? crossrefWork(doi, settings.mailto) : Promise.resolve(null),
+      needCr && !/^10\.48550\//i.test(doi) ? crossrefWork(doi, settings.mailto) : Promise.resolve(null),
       europepmcByDoi(doi, settings.mailto),
     ]);
     if (oaRes.status === 'fulfilled' && oaRes.value) oa = oaRes.value;

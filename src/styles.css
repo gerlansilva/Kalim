@@ -707,7 +707,7 @@ em { font-style: italic; }
 .d-abstract p { margin: 0; font-size: 12.2px; line-height: 1.5; color: var(--ink-2); white-space: pre-wrap; }
 
 .tag-row span { display: inline-flex; align-items: center; gap: 6px; }
-.tag-chip.folder { background: var(--panel); }
+.tag-chip.folder { background: var(--panel); border-color: var(--line); color: var(--ink-2); font-weight: 500; }
 .tag-chip.folder svg { color: var(--muted-2); }
 .folder-input { width: 84px; }
 
@@ -804,12 +804,13 @@ em { font-style: italic; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--panel-warm);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 2px 5px 2px 8px;
+  background: var(--tc-bg, var(--panel-warm));
+  border: 1px solid var(--tc-bd, var(--line));
+  border-radius: 3px;
+  padding: 1px 5px 1px 7px;
   font-size: 11px;
-  color: var(--ink-2);
+  font-weight: 600;
+  color: var(--tc-fg, var(--ink-2));
 }
 .tag-chip button {
   display: grid;
@@ -950,6 +951,58 @@ em { font-style: italic; }
 .save-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
 .save-bar > span { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--ochre); }
 .save-bar > div { display: flex; gap: 6px; }
+
+/* labels coloridas (identidade própria "Prancha") */
+.tag-c0 { --tc-bg: var(--accent-soft); --tc-bd: var(--accent-line); --tc-fg: var(--accent-deep); --tc-dot: #1d5b63; }
+.tag-c1 { --tc-bg: var(--ochre-soft); --tc-bd: var(--ochre-line); --tc-fg: var(--ochre); --tc-dot: #b07a1e; }
+.tag-c2 { --tc-bg: #e6eef7; --tc-bd: #b9cfe4; --tc-fg: #28527a; --tc-dot: #3f78ad; }
+.tag-c3 { --tc-bg: var(--green-soft); --tc-bd: var(--green-line); --tc-fg: var(--green); --tc-dot: #3f8a68; }
+.tag-c4 { --tc-bg: var(--danger-soft); --tc-bd: var(--danger-line); --tc-fg: var(--danger); --tc-dot: #b8564b; }
+.tag-c5 { --tc-bg: #ece8f5; --tc-bd: #cfc6e3; --tc-fg: #54447f; --tc-dot: #7a69ab; }
+.tag-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--tc-dot, var(--muted-2));
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.tag-row span { display: inline-flex; align-items: center; gap: 0; }
+.row-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.label-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--tc-bg, var(--panel-warm));
+  border: 1px solid var(--tc-bd, var(--line-soft));
+  color: var(--tc-fg, var(--ink-2));
+}
+.label-pill.folder { background: var(--panel-warm); border-color: var(--line-soft); color: var(--muted); font-weight: 500; }
+.pdf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  border-radius: var(--r);
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+.pdf-pill:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 /* ------------------------------- responsivo ------------------------------- */
 

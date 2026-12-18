@@ -27,6 +27,7 @@ import {
   normalizeDoi,
   normalizeTitle,
   nowIso,
+  tagColorIndex,
   uid,
   uniqueStrings,
 } from './lib/util';
@@ -852,6 +853,10 @@ export default function App() {
 
   /* --------------------------------- render --------------------------------- */
 
+  function pdfTarget(it: Item): Attachment | undefined {
+    return it.attachments.find((a) => a.fileId);
+  }
+
   const filterIcon = (id: Filter) => {
     if (id === 'all') return <Icon name="book" size={15} />;
     if (id === 'pdf') return <Icon name="file" size={15} />;
@@ -1003,7 +1008,7 @@ export default function App() {
                     onClick={() => setQuery(query === tag ? '' : tag)}
                     title={`Filtrar por “${tag}”`}
                   >
-                    <span>#{tag}</span>
+                    <span><i className={'tag-dot tag-c' + tagColorIndex(tag)} /> #{tag}</span>
                     <em>{n}</em>
                   </button>
                 ))}
@@ -1150,6 +1155,16 @@ export default function App() {
                   <div className="item-main">
                     <div className="item-title">{it.title || <span className="missing">Sem título</span>}</div>
                     <div className="item-meta">{meta || 'Sem metadados'}</div>
+                    {(it.tags.length > 0 || (it.collections?.length ?? 0) > 0) && (
+                      <div className="row-labels">
+                        {(it.collections ?? []).slice(0, 2).map((c) => (
+                          <span className="label-pill folder" key={'f-' + c}><Icon name="folder" size={10} /> {c}</span>
+                        ))}
+                        {it.tags.slice(0, 3).map((t) => (
+                          <span className={'label-pill tag-c' + tagColorIndex(t)} key={'t-' + t}>{t}</span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="item-ind">
                     {!it.enrichedAt && <i className="dot ochre" title="Sem metadados enriquecidos" />}
@@ -1161,11 +1176,23 @@ export default function App() {
                     {it.citedByCount != null && (
                       <span className="ind-cit" title="Citações (OpenAlex/Crossref)">{it.citedByCount.toLocaleString('pt-BR')} citações</span>
                     )}
-                    {it.attachments.length > 0 && (
+                    {it.attachments.length > 0 && pdfTarget(it) ? (
+                      <button
+                        type="button"
+                        className="pdf-pill"
+                        title={`Abrir PDF: ${pdfTarget(it)!.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openAttachment(it, pdfTarget(it)!);
+                        }}
+                      >
+                        <Icon name="file" size={11} /> PDF{it.attachments.length > 1 ? ` ${it.attachments.length}` : ''}
+                      </button>
+                    ) : it.attachments.length > 0 ? (
                       <span className="ind-pdf" title={it.attachments.map((a) => a.name).join(', ')}>
                         <Icon name="file" size={12} /> {it.attachments.length}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );

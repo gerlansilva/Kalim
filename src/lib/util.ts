@@ -356,3 +356,11 @@ export function formatDateShort(iso?: string): string {
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
+
+
+/** Índice de cor estável (0..5) para labels/tags na interface. */
+export function tagColorIndex(label: string): number {
+  let h = 0;
+  for (const ch of label.trim().toLowerCase()) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  return h % 6;
+}

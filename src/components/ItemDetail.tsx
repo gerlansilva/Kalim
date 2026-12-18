@@ -8,6 +8,7 @@ import {
   makeAuthor,
   nowIso,
   splitFullName,
+  tagColorIndex,
   uniqueStrings,
 } from '../lib/util';
 import { Icon } from './Icon';
@@ -394,8 +395,8 @@ export function ItemDetail({
               <span className="mini-label">Tags</span>
               <div className="tag-chips">
                 {tags.map((t) => (
-                  <span className="tag-chip" key={t}>
-                    #{t}
+                  <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
+                    {t}
                     <button
                       type="button"
                       aria-label={`Remover tag ${t}`}
@@ -608,7 +609,7 @@ export function ItemDetail({
                         {annCount > 0 ? ` · ${annCount} marcação(ões)` : ''}
                       </span>
                       {canOpen ? (
-                        <button type="button" className="btn sm" onClick={() => onOpenAttachment(item, a)} aria-label={`Abrir PDF ${a.name}`}>
+                        <button type="button" className="btn primary sm" onClick={() => onOpenAttachment(item, a)} aria-label={`Abrir PDF ${a.name}`}>
                           Abrir PDF
                         </button>
                       ) : (

@@ -37,9 +37,10 @@
   --shadow-md: 0 4px 12px rgba(27, 26, 23, 0.08);
   --shadow-lg: 0 20px 48px rgba(27, 26, 23, 0.18);
   --focus: 0 0 0 3px rgba(29, 91, 99, 0.16);
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Charter, Georgia, 'Times New Roman', serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Dupla confiável: Inter (interface e textos corridos) + Lora (títulos e leitura editorial) + IBM Plex Mono (dados/código) */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'Lora', 'Iowan Old Style', 'Palatino Linotype', Palatino, Charter, Georgia, 'Times New Roman', serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* aliases usados pelos componentes de modais/leitor/PDF */
   --bg: var(--paper);

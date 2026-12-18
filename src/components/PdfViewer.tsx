@@ -45,6 +45,7 @@ interface PdfViewerProps {
 }
 
 interface PendingSelection {
+  page: number;
   text: string;
   raw: string;
   rects: AnnotationRect[];
@@ -196,6 +197,176 @@ function AnnotationCard({
 
 /** Painel discreto da ficha do artigo ao lado do PDF: cada campo separado. */
 
+interface PageViewProps {
+  doc: any;
+  pageNumber: number;
+  scale: number;
+  base: { w: number; h: number };
+  root: HTMLElement | null;
+  annotations: Annotation[];
+  activeId: string | null;
+  find?: string;
+  popover: ReactNode;
+  registerEl: (n: number, el: HTMLDivElement | null) => void;
+  onSelect: (sel: PendingSelection | null) => void;
+}
+
+/** Uma página do PDF: canvas + camada de texto + marcações. Só é desenhada perto da área visível. */
+function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId, find, popover, registerEl, onSelect }: PageViewProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const [size, setSize] = useState<{ w: number; h: number; scale: number } | null>(null);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    registerEl(pageNumber, wrapRef.current);
+    return () => registerEl(pageNumber, null);
+  }, [pageNumber, registerEl]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || !root) return;
+    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { root, rootMargin: '1400px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [root]);
+
+  useEffect(() => {
+    if (!near) {
+      const c = canvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+      if (layerRef.current) layerRef.current.innerHTML = '';
+      return;
+    }
+    let cancelled = false;
+    let renderTask: any = null;
+    let textLayer: any = null;
+    setErr('');
+    (async () => {
+      try {
+        const page = await doc.getPage(pageNumber);
+        if (cancelled) return;
+        const viewport = page.getViewport({ scale });
+        const canvas = canvasRef.current;
+        const layer = layerRef.current;
+        const wrap = wrapRef.current;
+        if (!canvas || !layer || !wrap) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = Math.floor(viewport.width);
+        const cssH = Math.floor(viewport.height);
+        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+        setSize({ w: cssW, h: cssH, scale });
+        layer.innerHTML = '';
+        renderTask = page.render({ canvas, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
+        await renderTask.promise;
+        if (cancelled) return;
+        const textContent = await page.getTextContent();
+        if (cancelled) return;
+        textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: layer, viewport });
+        await textLayer.render();
+        if (cancelled) return;
+        if (find) markRef(layer, find);
+      } catch (e: any) {
+        if (cancelled) return;
+        const name = e?.name || '';
+        if (name === 'RenderingCancelledException' || name === 'AbortException') return;
+        setErr(e instanceof Error ? e.message : 'Falha ao renderizar a página.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+      try {
+        renderTask?.cancel();
+      } catch {
+        /* ignora */
+      }
+      try {
+        textLayer?.cancel();
+      } catch {
+        /* ignora */
+      }
+    };
+  }, [doc, pageNumber, scale, near, find]);
+
+  const handleMouseUp = useCallback(() => {
+    const layer = layerRef.current;
+    const wrap = wrapRef.current;
+    if (!layer || !wrap) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      onSelect(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!layer.contains(range.commonAncestorContainer)) {
+      onSelect(null);
+      return;
+    }
+    const text = cleanSelection(sel.toString());
+    if (!text) {
+      onSelect(null);
+      return;
+    }
+    const box = wrap.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return;
+    const raw: AnnotationRect[] = [];
+    for (const r of Array.from(range.getClientRects())) {
+      if (r.width < 1 || r.height < 1) continue;
+      if (r.bottom <= box.top || r.top >= box.bottom) continue;
+      const x = clamp((r.left - box.left) / box.width, 0, 1);
+      const y = clamp((r.top - box.top) / box.height, 0, 1);
+      const w = clamp(r.width / box.width, 0, 1 - x);
+      const h = clamp(r.height / box.height, 0, 1 - y);
+      if (w > 0.002 && h > 0.002) raw.push({ x, y, w, h });
+    }
+    if (!raw.length) {
+      onSelect(null);
+      return;
+    }
+    const rects = mergeRects(raw);
+    const last = rects[rects.length - 1];
+    const left = clamp((last.x + last.w) * box.width, 142, Math.max(142, box.width - 142));
+    const top = clamp((last.y + last.h) * box.height + 10, 8, Math.max(8, box.height - 96));
+    onSelect({ page: pageNumber, text: text.slice(0, 2000), raw: sel.toString(), rects, left, top });
+  }, [onSelect, pageNumber]);
+
+  const w = size && size.scale === scale ? size.w : Math.floor(base.w * scale);
+  const h = size && size.scale === scale ? size.h : Math.floor(base.h * scale);
+
+  return (
+    <div
+      className="pdf-page"
+      data-page={pageNumber}
+      ref={wrapRef}
+      style={{ width: w, height: h, ['--total-scale-factor' as any]: String(scale), ['--scale-round-x' as any]: '1px', ['--scale-round-y' as any]: '1px' }}
+    >
+      <canvas ref={canvasRef} className="pdf-canvas" />
+      <div className="pdf-highlights" aria-hidden="true">
+        {annotations.map((ann) =>
+          ann.rects.map((r, i) => (
+            <span
+              key={`${ann.id}-${i}`}
+              className={`pdf-hl pdf-hl-${ann.color} pdf-hl-${ann.style ?? 'highlight'}` + (activeId === ann.id ? ' active' : '')}
+              style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+            />
+          )),
+        )}
+      </div>
+      <div className="pdf-text-layer textLayer" ref={layerRef} onMouseUp={handleMouseUp} />
+      {popover}
+      {err && <p className="pdf-page-error">{err}</p>}
+    </div>
+  );
+}
+
 export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, rightPane, onClose }: PdfViewerProps) {
   const [doc, setDoc] = useState<any | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -204,7 +375,6 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pageError, setPageError] = useState('');
-  const [rendering, setRendering] = useState(false);
   const [fitMode, setFitMode] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [stageW, setStageW] = useState(0);
@@ -224,9 +394,16 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   const [hitIndex, setHitIndex] = useState(0);
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const pageWrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const textLayerRef = useRef<HTMLDivElement>(null);
+  const pageEls = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const setStage = useCallback((el: HTMLDivElement | null) => {
+    (stageRef as any).current = el;
+    if (el) setStageEl(el);
+  }, []);
+  const registerEl = useCallback((n: number, el: HTMLDivElement | null) => {
+    if (el) pageEls.current.set(n, el);
+    else pageEls.current.delete(n);
+  }, []);
   const pageTextCacheRef = useRef<Map<number, string>>(new Map());
 
   /* Trava a rolagem da página ao fundo enquanto o leitor está aberto. */
@@ -369,107 +546,58 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
 
   const fitScale = useMemo(() => {
     if (!base.w || !base.h || !stageW) return 1;
-    const byWidth = (stageW - 48) / base.w;
-    const byHeight = stageH > 240 ? (stageH - 40) / base.h : byWidth;
-    return clamp(Math.min(byWidth, byHeight), MIN_SCALE, 2.5);
-  }, [base.w, base.h, stageW, stageH]);
+    return clamp((stageW - 56) / base.w, MIN_SCALE, 2.5);
+  }, [base.w, base.h, stageW]);
 
   const scale = fitMode ? fitScale : zoom;
 
-  /* Renderiza a página atual: canvas + camada de texto selecionável. */
-  useEffect(() => {
-    if (!doc) return;
-    let cancelled = false;
-    let renderTask: any = null;
-    let textLayer: any = null;
-    setRendering(true);
-    setPageError('');
-    setPending(null);
-    (async () => {
-      try {
-        const page = await doc.getPage(pageNum);
-        if (cancelled) return;
-        const viewport = page.getViewport({ scale });
-        const canvas = canvasRef.current;
-        const layer = textLayerRef.current;
-        const wrap = pageWrapRef.current;
-        if (!canvas || !layer || !wrap) return;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-        const cssW = Math.floor(viewport.width);
-        const cssH = Math.floor(viewport.height);
-        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
-        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
-        canvas.style.width = `${cssW}px`;
-        canvas.style.height = `${cssH}px`;
-        wrap.style.width = `${cssW}px`;
-        wrap.style.height = `${cssH}px`;
-        wrap.style.setProperty('--total-scale-factor', String(scale));
-        wrap.style.setProperty('--scale-round-x', '1px');
-        wrap.style.setProperty('--scale-round-y', '1px');
-        layer.innerHTML = '';
-        renderTask = page.render({
-          canvas,
-          viewport,
-          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-        });
-        await renderTask.promise;
-        if (cancelled) return;
-        const textContent = await page.getTextContent();
-        if (cancelled) return;
-        textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: layer, viewport });
-        await textLayer.render();
-        if (cancelled) {
-          try {
-            textLayer.cancel();
-          } catch {
-            /* ignora */
-          }
-          return;
-        }
-        if (initialFind && pageNum === (initialPage ?? 1)) markRef(layer, initialFind);
-        setRendering(false);
-      } catch (e: any) {
-        if (cancelled) return;
-        const name = e?.name || '';
-        if (name === 'RenderingCancelledException' || name === 'AbortException') return;
-        setPageError(e instanceof Error ? e.message : 'Falha ao renderizar a página.');
-        setRendering(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      try {
-        renderTask?.cancel();
-      } catch {
-        /* ignora */
-      }
-      try {
-        textLayer?.cancel();
-      } catch {
-        /* ignora */
-      }
-    };
-  }, [doc, pageNum, scale, initialFind]);
-
-  /* Abrir outra referência/trecho com o leitor já aberto: vai para a página pedida. */
-  useEffect(() => {
-    if (doc && initialPage && initialPage >= 1 && initialPage <= doc.numPages) setPageNum(Math.round(initialPage));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialPage, initialFind]);
-
-  /* Volta ao topo ao trocar de página. */
-  useEffect(() => {
-    setPageInput(String(pageNum));
-    if (stageRef.current) stageRef.current.scrollTop = 0;
-  }, [pageNum]);
+  /** Rola até uma página (e, se dado, até uma altura relativa dentro dela). */
+  const scrollToPage = useCallback((n: number, yFrac = 0) => {
+    const stage = stageRef.current;
+    const el = pageEls.current.get(n);
+    if (!stage || !el) return;
+    const top = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop + el.offsetHeight * yFrac - (yFrac ? 80 : 12);
+    stage.scrollTo({ top: Math.max(0, top) });
+  }, []);
 
   const goToPage = useCallback(
-    (n: number) => {
+    (n: number, yFrac = 0) => {
       if (!numPages) return;
-      setPageNum(clamp(Math.round(n), 1, numPages));
+      const t = clamp(Math.round(n), 1, numPages);
+      setPageNum(t);
+      setPageInput(String(t));
+      scrollToPage(t, yFrac);
     },
-    [numPages],
+    [numPages, scrollToPage],
   );
+
+  /* A página atual acompanha a rolagem. */
+  const onStageScroll = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const ref = stage.getBoundingClientRect().top + stage.clientHeight * 0.3;
+    let cur = 1;
+    for (const [n, el] of pageEls.current) {
+      if (el.getBoundingClientRect().top <= ref && n > cur) cur = n;
+    }
+    setPageNum((p) => {
+      if (p !== cur) setPageInput(String(cur));
+      return cur;
+    });
+  }, []);
+
+  /* Ao abrir (ou pedir outra referência): vai para a página pedida. */
+  useEffect(() => {
+    if (!doc || !stageEl) return;
+    const target = initialPage && initialPage >= 1 ? clamp(Math.round(initialPage), 1, doc.numPages) : 1;
+    const t = window.setTimeout(() => {
+      setPageNum(target);
+      setPageInput(String(target));
+      scrollToPage(target);
+    }, 60);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, stageEl, initialPage, initialFind]);
 
   const changeZoom = useCallback(
     (dir: 1 | -1) => {
@@ -554,62 +682,10 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
         return;
       }
       if (typing || pending) return;
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault();
-        goToPage(pageNum - 1);
-      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        e.preventDefault();
-        goToPage(pageNum + 1);
-      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goToPage, onClose, pageNum, pending]);
-
-  /* Captura a seleção de texto dentro da camada de texto. */
-  const handleTextMouseUp = useCallback(() => {
-    const layer = textLayerRef.current;
-    const wrap = pageWrapRef.current;
-    if (!layer || !wrap) return;
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-      setPending(null);
-      return;
-    }
-    const range = sel.getRangeAt(0);
-    if (!layer.contains(range.commonAncestorContainer)) {
-      setPending(null);
-      return;
-    }
-    const text = cleanSelection(sel.toString());
-    if (!text) {
-      setPending(null);
-      return;
-    }
-    const box = wrap.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) return;
-    const raw: AnnotationRect[] = [];
-    for (const r of Array.from(range.getClientRects())) {
-      if (r.width < 1 || r.height < 1) continue;
-      if (r.bottom <= box.top || r.top >= box.bottom) continue;
-      const x = clamp((r.left - box.left) / box.width, 0, 1);
-      const y = clamp((r.top - box.top) / box.height, 0, 1);
-      const w = clamp(r.width / box.width, 0, 1 - x);
-      const h = clamp(r.height / box.height, 0, 1 - y);
-      if (w > 0.002 && h > 0.002) raw.push({ x, y, w, h });
-    }
-    if (!raw.length) {
-      setPending(null);
-      return;
-    }
-    const rects = mergeRects(raw);
-    const last = rects[rects.length - 1];
-    const widthPx = box.width;
-    const heightPx = box.height;
-    const left = clamp((last.x + last.w) * widthPx, 142, Math.max(142, widthPx - 142));
-    const top = clamp((last.y + last.h) * heightPx + 10, 8, Math.max(8, heightPx - 96));
-    setPending({ text: text.slice(0, 2000), raw: sel.toString(), rects, left, top });
-  }, []);
+  }, [onClose, pending]);
 
   const saveAnnotation = useCallback(
     (color: AnnotationColor) => {
@@ -617,7 +693,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
       const ann: Annotation = {
         id: uid(),
         attachmentId: attachment.id,
-        page: pageNum,
+        page: pending.page,
         text: pending.text,
         color,
         style: pendingStyle,
@@ -633,7 +709,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
         /* ignora */
       }
     },
-    [annotations, attachment.id, onChange, pageNum, pending, pendingStyle],
+    [annotations, attachment.id, onChange, pending, pendingStyle],
   );
 
   const updateAnnotation = useCallback(
@@ -653,7 +729,6 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
     [activeId, annotations, onChange],
   );
 
-  const pageAnnotations = useMemo(() => annotations.filter((a) => a.page === pageNum), [annotations, pageNum]);
   const sortedAnnotations = useMemo(
     () => [...annotations].sort((a, b) => a.page - b.page || a.created.localeCompare(b.created)),
     [annotations],
@@ -663,12 +738,12 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   const jumpTo = useCallback(
     (ann: Annotation) => {
       setActiveId(ann.id);
-      if (ann.page !== pageNum) setPageNum(ann.page);
+      goToPage(ann.page, ann.rects[0]?.y ?? 0);
       window.setTimeout(() => {
         document.getElementById(`ann-card-${ann.id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }, 30);
     },
-    [pageNum],
+    [goToPage],
   );
 
   return (
@@ -680,7 +755,6 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
         </div>
         <div className="pdf-tools">
           <div className="pdf-group">
-            <button className="btn sm" onClick={() => goToPage(pageNum - 1)} disabled={pageNum <= 1 || !doc} title="Página anterior (←)" aria-label="Página anterior">‹</button>
             <input
               className="pdf-page-input"
               value={pageInput}
@@ -701,7 +775,6 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
               }}
             />
             <span className="pdf-pages">/ {numPages || '–'}</span>
-            <button className="btn sm" onClick={() => goToPage(pageNum + 1)} disabled={pageNum >= numPages || !doc} title="Próxima página (→)" aria-label="Próxima página">›</button>
           </div>
           <div className="pdf-group">
             <button className="btn sm" onClick={() => changeZoom(-1)} disabled={!doc} title="Diminuir zoom" aria-label="Diminuir zoom">−</button>
@@ -921,7 +994,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
           )}
 
         </aside>
-        <div className="pdf-stage" ref={stageRef}>
+        <div className="pdf-stage" ref={setStage} onScroll={onStageScroll}>
           {loading && (
             <div className="pdf-status"><span className="spinner dark" /> Carregando PDF…</div>
           )}
@@ -934,60 +1007,56 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
           )}
           {doc && !error && (
             <div className="pdf-page-scroll">
-              <div className={'pdf-page' + (rendering ? ' is-rendering' : '')} ref={pageWrapRef}>
-                <canvas ref={canvasRef} className="pdf-canvas" />
-                <div className="pdf-highlights" aria-hidden="true">
-                  {pageAnnotations.map((ann) =>
-                    ann.rects.map((r, i) => (
-                      <span
-                        key={`${ann.id}-${i}`}
-                        className={`pdf-hl pdf-hl-${ann.color} pdf-hl-${ann.style ?? 'highlight'}` + (activeId === ann.id ? ' active' : '')}
-                        style={{
-                          left: `${r.x * 100}%`,
-                          top: `${r.y * 100}%`,
-                          width: `${r.w * 100}%`,
-                          height: `${r.h * 100}%`,
-                        }}
-                      />
-                    )),
-                  )}
-                </div>
-                <div className="pdf-text-layer textLayer" ref={textLayerRef} onMouseUp={handleTextMouseUp} />
-                {pending && (
-                  <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">
-                    <div className="pdf-popover-row">
-                      {COLORS.map((c) => (
-                        <button
-                          key={c.id}
-                          className="pdf-swatch"
-                          data-color={c.id}
-                          style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
-                          title={names[c.id]}
-                          aria-label={names[c.id]}
-                          onClick={() => saveAnnotation(c.id)}
-                        />
-                      ))}
-                      {onExtractRefs && (
-                        <button
-                          className="pdf-popover-refs"
-                          title="Adicionar como referências"
-                          aria-label="Adicionar como referências"
-                          onClick={() => {
-                            const refs = splitReferences(pending.raw.replace(/\u00ad/g, '').split(/\n/)).filter((r) => r.length <= 700);
-                            onExtractRefs(refs, pageNum);
-                            window.getSelection()?.removeAllRanges();
-                            setPending(null);
-                          }}
-                        >
-                          <Icon name="list" size={14} />
-                        </button>
-                      )}
-                      <button className="pdf-popover-cancel" onClick={() => setPending(null)} title="Cancelar" aria-label="Cancelar"><Icon name="x" size={13} /></button>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {pageError && <p className="pdf-page-error">{pageError}</p>}
+              {Array.from({ length: numPages }, (_, k) => k + 1).map((n) => (
+                <PdfPageView
+                  key={n}
+                  doc={doc}
+                  pageNumber={n}
+                  scale={scale}
+                  base={base}
+                  root={stageEl}
+                  annotations={annotations.filter((a) => a.page === n)}
+                  activeId={activeId}
+                  find={initialFind && n === (initialPage ?? 1) ? initialFind : undefined}
+                  registerEl={registerEl}
+                  onSelect={setPending}
+                  popover={
+                    pending && pending.page === n ? (
+                      <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">
+                        <div className="pdf-popover-row">
+                          {COLORS.map((c) => (
+                            <button
+                              key={c.id}
+                              className="pdf-swatch"
+                              data-color={c.id}
+                              style={{ background: pendingStyle === 'highlight' ? c.soft : c.base }}
+                              title={names[c.id]}
+                              aria-label={names[c.id]}
+                              onClick={() => saveAnnotation(c.id)}
+                            />
+                          ))}
+                          {onExtractRefs && (
+                            <button
+                              className="pdf-popover-refs"
+                              title="Adicionar como referências"
+                              aria-label="Adicionar como referências"
+                              onClick={() => {
+                                const refs = splitReferences(pending.raw.replace(/\u00ad/g, '').split(/\n/)).filter((r) => r.length <= 700);
+                                onExtractRefs(refs, pending.page);
+                                window.getSelection()?.removeAllRanges();
+                                setPending(null);
+                              }}
+                            >
+                              <Icon name="list" size={14} />
+                            </button>
+                          )}
+                          <button className="pdf-popover-cancel" onClick={() => setPending(null)} title="Cancelar" aria-label="Cancelar"><Icon name="x" size={13} /></button>
+                        </div>
+                      </div>
+                    ) : null
+                  }
+                />
+              ))}
             </div>
           )}
         </div>

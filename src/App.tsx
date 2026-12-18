@@ -12,6 +12,13 @@ const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ def
 import { MatrixView } from './components/MatrixView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix } from './lib/matrix';
+import {
+  deleteFolderInLibrary,
+  folderRenameTarget,
+  normalizeFolderName,
+  renameFolderInLibrary,
+  replaceFolderPrefix,
+} from './lib/folders';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
   EXPORT_LABELS,
@@ -92,7 +99,7 @@ interface Toast {
 }
 
 const STATUS_FACETS: FacetKey[] = ['toRead', 'reading', 'read'];
-const OTHER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'annotations'];
+const FILTER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'pending', 'notes', 'annotations'];
 const IMPORTANT_TAG = 'importante';
 
 export default function App() {
@@ -161,6 +168,7 @@ export default function App() {
   const [attachTo, setAttachTo] = useState<string | null>(null);
   const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
   const [newFolder, setNewFolder] = useState<{ parent: string } | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   const docKey = (d: { itemId: string; attachmentId: string }) => d.itemId + '|' + d.attachmentId;
   const viewer = docs.find((d) => docKey(d) === activeDoc) ?? null;
@@ -200,6 +208,17 @@ export default function App() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [sideOpen]);
+
+  // Fecha o popover de filtros ao clicar fora.
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (!el?.closest?.('.filters-wrap')) setFiltersOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [filtersOpen]);
 
   // Fecha o menu da conta (rodapé da barra lateral) ao clicar fora ou pressionar Esc.
   useEffect(() => {
@@ -968,12 +987,41 @@ export default function App() {
   );
 
   const createFolder = useCallback(async (parent: string, name: string) => {
-    const clean = name.trim().replace(/\//g, '-');
+    const clean = normalizeFolderName(name);
     if (!clean) return;
     const path = parent ? parent + '/' + clean : clean;
     await commit((lib) => ({ ...lib, folders: Array.from(new Set([...(lib.folders ?? []), path])) }));
-    setOpenFolders((prev) => new Set(prev).add(parent));
+    if (parent) setOpenFolders((prev) => new Set(prev).add(parent));
   }, [commit]);
+  const renameFolder = useCallback(async (path: string, name: string) => {
+    const target = folderRenameTarget(path, name);
+    if (!target) return;
+    const stamp = nowIso();
+    const result = await commit((lib) => renameFolderInLibrary(lib, path, name, stamp));
+    if (result === 'ok') {
+      const rep = (p: string) => replaceFolderPrefix(p, path, target);
+      setOpenFolders((prev) => new Set(Array.from(prev, rep)));
+      setFolder((cur) => (cur ? rep(cur) : cur));
+      toast('success', `Pasta renomeada para “${target}”.`);
+    }
+  }, [commit, toast]);
+  const deleteFolder = useCallback(async (path: string) => {
+    const lib = libraryRef.current;
+    const known = [...(lib.folders ?? []), ...lib.items.flatMap((it) => it.collections ?? [])];
+    const hasSubs = known.some((f) => f.startsWith(path + '/'));
+    const ok = window.confirm(
+      `Excluir a pasta “${path}”${hasSubs ? ' e suas subpastas' : ''}? Os itens continuam na biblioteca.`,
+    );
+    if (!ok) return;
+    const stamp = nowIso();
+    const result = await commit((cur) => deleteFolderInLibrary(cur, path, stamp));
+    if (result === 'ok') {
+      setOpenFolders((prev) => new Set(Array.from(prev).filter((p) => p !== path && !p.startsWith(path + '/'))));
+      setFolder((cur) => (cur && (cur === path || cur.startsWith(path + '/')) ? null : cur));
+      setRenamingFolder((cur) => (cur === path ? null : cur));
+      toast('success', `Pasta “${path}” excluída.`);
+    }
+  }, [commit, toast]);
   const moveToFolder = useCallback(async (itemId: string, path: string) => {
     await commit((lib) => ({ ...lib, items: lib.items.map((it) => (it.id === itemId ? { ...it, collections: Array.from(new Set([...(it.collections ?? []), path])) } : it)) }));
   }, [commit]);
@@ -1172,10 +1220,32 @@ export default function App() {
             <button type="button" className="ftree-chev" aria-label={open ? 'Recolher' : 'Expandir'} onClick={() => setOpenFolders((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; })} style={{ visibility: hasKids ? 'visible' : 'hidden' }}>
               <Icon name="chevron" size={11} style={{ transform: open ? 'rotate(90deg)' : undefined }} />
             </button>
-            <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
-              <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
-            </button>
-            <button type="button" className="ftree-add" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => { setOpenFolders((prev) => new Set(prev).add(path)); setNewFolder({ parent: path }); }}><Icon name="plus" size={12} /></button>
+            {renamingFolder === path ? (
+              <input
+                autoFocus
+                className="ftree-input"
+                defaultValue={name}
+                aria-label={`Novo nome da pasta ${name}`}
+                onBlur={() => setRenamingFolder(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenamingFolder(null);
+                  if (e.key === 'Enter') {
+                    const value = (e.target as HTMLInputElement).value;
+                    setRenamingFolder(null);
+                    void renameFolder(path, value);
+                  }
+                }}
+              />
+            ) : (
+              <>
+                <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
+                  <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
+                </button>
+                <button type="button" className="ftree-edit" title="Renomear pasta" aria-label={`Renomear pasta ${name}`} onClick={() => setRenamingFolder(path)}><Icon name="edit" size={12} /></button>
+                <button type="button" className="ftree-add" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => { setOpenFolders((prev) => new Set(prev).add(path)); setNewFolder({ parent: path }); }}><Icon name="plus" size={12} /></button>
+                <button type="button" className="ftree-del" title="Excluir pasta" aria-label={`Excluir pasta ${name}`} onClick={() => void deleteFolder(path)}><Icon name="trash" size={12} /></button>
+              </>
+            )}
           </div>
           {open && (
             <div className="ftree-kids">
@@ -1650,13 +1720,13 @@ export default function App() {
               <nav className="side-nav" aria-label="Biblioteca">
                 <button
                   type="button"
-                  className={'side-item' + (facets.length === 0 && centerTab === 'library' ? ' active' : '')}
+                  className={'side-item' + (!hasAnyFilter && centerTab === 'library' ? ' active' : '')}
                   onClick={() => {
-                    setFacets([]);
+                    clearAllFilters();
                     setCenterTab('library');
                     setSideOpen(false);
                   }}
-                  title="Mostrar todos os status de leitura"
+                  title="Mostrar todos os itens"
                 >
                   <Icon name="book" size={15} />
                   <span>Biblioteca</span>
@@ -1829,6 +1899,42 @@ export default function App() {
               >
                 <Icon name="download" size={16} />
               </button>
+              <div className="filters-wrap">
+                <button
+                  type="button"
+                  className={'icon-btn' + (facets.length ? ' on' : '')}
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  disabled={!ready}
+                  title="Filtrar por características (F)"
+                  aria-label="Filtros"
+                  aria-haspopup="dialog"
+                  aria-expanded={filtersOpen}
+                >
+                  <Icon name="filter" size={16} />
+                  {facets.length > 0 && <span className="filter-badge">{facets.length}</span>}
+                </button>
+                {filtersOpen && (
+                  <div className="filters-pop" role="dialog" aria-label="Filtros da biblioteca">
+                    <div className="fp-title">Filtros <em>características</em></div>
+                    {FILTER_FACETS.map((id) => {
+                      const on = facets.includes(id);
+                      return (
+                        <label key={id} className={'fp-row' + (on ? ' on' : '')}>
+                          <input type="checkbox" checked={on} onChange={() => toggleFacet(id)} />
+                          <span className="fp-label">{FACET_LABELS[id]}</span>
+                          <em>{scopedFacetCounts[id]}</em>
+                        </label>
+                      );
+                    })}
+                    <div className="fp-foot">
+                      <span>{facets.length ? `${facets.length} filtro(s) ativo(s)` : 'Nenhum filtro ativo'}</span>
+                      {facets.length > 0 && (
+                        <button type="button" className="link-btn" onClick={() => setFacets([])}>Limpar</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2008,8 +2114,8 @@ export default function App() {
               className={'bb-btn' + (bulkPanel === 'folder' ? ' active' : '')}
               onClick={() => setBulkPanel(bulkPanel === 'folder' ? null : 'folder')}
               aria-expanded={bulkPanel === 'folder'}
-              title="Mover para pasta"
-              aria-label="Mover para pasta"
+              title="Adicionar à pasta"
+              aria-label="Adicionar à pasta"
             >
               <Icon name="folder" size={16} />
             </button>
@@ -2073,7 +2179,7 @@ export default function App() {
                 className="input"
                 autoFocus
                 list="bulk-folder-list"
-                placeholder="Pasta de destino…"
+                placeholder="Adicionar à pasta…"
                 value={bulkFolder}
                 onChange={(e) => setBulkFolder(e.target.value)}
                 aria-label="Pasta para os itens selecionados"
@@ -2083,7 +2189,7 @@ export default function App() {
                   <option key={f} value={f} />
                 ))}
               </datalist>
-              <button className="btn primary sm" type="submit" disabled={!bulkFolder.trim() || saving}>Mover</button>
+              <button className="btn primary sm" type="submit" disabled={!bulkFolder.trim() || saving}>Adicionar</button>
             </form>
           )}
           <button

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Attachment, Item, ItemType, ReadingStatus } from '../types';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { Attachment, Item, ItemType } from '../types';
 import { abntCitation, bibtexForItem, citationKeyFor, copyText } from '../lib/citations';
 import {
   cleanText,
@@ -27,19 +27,6 @@ const ITEM_TYPES: ItemType[] = [
   'preprint',
   'webpage',
   'other',
-];
-
-const READING_OPTIONS: Array<[ReadingStatus, string]> = [
-  ['toRead', 'A ler'],
-  ['reading', 'Lendo'],
-  ['read', 'Lido'],
-];
-
-type DetailTab = 'ficha' | 'notas';
-
-const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
-  { id: 'ficha', label: 'Ficha' },
-  { id: 'notas', label: 'Notas' },
 ];
 
 function authorsToText(authors: Item['authors']): string {
@@ -90,11 +77,14 @@ interface TagFieldProps {
   onChange: (next: string[]) => void;
   field: string;
   label: string;
-  icon: string;
   display?: (v: string) => string;
   onToggleFilter?: (field: string, value: string) => void;
   isFilterActive?: (field: string, value: string) => boolean;
   editable?: boolean;
+  /** Separadores aceitos ao digitar/colar valores. O padrão preserva vírgulas (ex.: "Sobrenome, Nome"). */
+  splitPattern?: RegExp;
+  /** Sugestões exibidas no datalist (ex.: pastas existentes). */
+  suggestions?: string[];
 }
 
 function RefList({
@@ -136,7 +126,7 @@ function RefList({
             />
           ) : (
             <>
-              <button type="button" className="ref-text" onClick={() => pg(i) && onLocate(i)} title={pg(i) ? `Ver na página ${pg(i)}` : undefined}>
+              <button type="button" className="ref-text" onClick={() => pg(i) && onLocate(i)} title={pg(i) ? `${r}\nVer na página ${pg(i)}` : r}>
                 {r}
               </button>
               {pg(i) > 0 && <span className="ref-pg">p.{pg(i)}</span>}
@@ -152,26 +142,44 @@ function RefList({
   );
 }
 
-function TagField({ values, onChange, field, label, icon, display, onToggleFilter, isFilterActive, editable = true }: TagFieldProps) {
+function TagField({
+  values,
+  onChange,
+  field,
+  label,
+  display,
+  onToggleFilter,
+  isFilterActive,
+  editable = true,
+  splitPattern = /[;\n]+/,
+  suggestions,
+}: TagFieldProps) {
   const [text, setText] = useState('');
+  const listId = useId();
   const commit = () => {
-    const parts = text.split(/[;\n]+/).map((x) => x.trim()).filter(Boolean);
+    const parts = text.split(splitPattern).map((x) => x.trim()).filter(Boolean);
     if (parts.length) onChange(uniqueStrings([...values, ...parts]));
     setText('');
   };
+  const commaSplits = splitPattern.source.includes(',');
   return (
     <div className="tagfield">
-      <span className="tagfield-label" title={label}><Icon name={icon as any} size={14} /></span>
+      <span className="tagfield-label" title={label}>{label}</span>
       <div className="tagfield-chips">
         {values.map((v) => {
           const on = isFilterActive?.(field, v);
           return (
             <span className={'tchip' + (on ? ' on' : '')} key={v}>
-              <button type="button" className="tchip-label" title={on ? 'Remover filtro' : 'Filtrar a biblioteca'} onClick={() => onToggleFilter?.(field, v)}>
+              <button
+                type="button"
+                className="tchip-label"
+                title={on ? 'Remover filtro' : onToggleFilter ? 'Filtrar a biblioteca' : display ? display(v) : v}
+                onClick={() => onToggleFilter?.(field, v)}
+              >
                 {display ? display(v) : v}
               </button>
               {editable && (
-                <button type="button" className="tchip-x" aria-label="Remover" onClick={() => onChange(values.filter((x) => x !== v))}>
+                <button type="button" className="tchip-x" aria-label={`Remover ${v}`} title={`Remover ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
                   <Icon name="x" size={11} />
                 </button>
               )}
@@ -184,15 +192,21 @@ function TagField({ values, onChange, field, label, icon, display, onToggleFilte
             value={text}
             placeholder="+"
             aria-label={label}
+            list={suggestions?.length ? listId : undefined}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ';') {
+              if (e.key === 'Enter' || e.key === ';' || (commaSplits && e.key === ',')) {
                 e.preventDefault();
                 commit();
               } else if (e.key === 'Backspace' && !text && values.length) onChange(values.slice(0, -1));
             }}
             onBlur={commit}
           />
+        )}
+        {suggestions && suggestions.length > 0 && (
+          <datalist id={listId}>
+            {suggestions.map((s) => <option key={s} value={s} />)}
+          </datalist>
         )}
       </div>
     </div>
@@ -256,38 +270,34 @@ export function ItemDetail({
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
   const [kwText, setKwText] = useState('');
-  const [revealed, setRevealed] = useState<string[]>([]);
   const [tagsText, setTagsText] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
-  const [showAllRefs, setShowAllRefs] = useState(false);
-  const [folderInput, setFolderInput] = useState('');
-  const [tab, setTab] = useState<DetailTab>('ficha');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const draftRef = useRef<Item | null>(draft);
-  draftRef.current = draft;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const savingRef = useRef(false);
+  const queueRef = useRef(false);
   const resetRef = useRef(resetToken);
   const copyMenuRef = useRef<HTMLDetailsElement>(null);
-
-  // Em telas estreitas a página rola inteira: ao trocar de item ou aba, traz o topo do detalhe à vista.
-  function revealTop() {
-    if (window.matchMedia('(max-width: 900px)').matches) {
-      scrollRef.current?.closest('.detail')?.querySelector('.detail-top')?.scrollIntoView({ block: 'start' });
-    }
-  }
+  const latestRef = useRef({ draft, authorsText, kwText, tagsText });
+  latestRef.current = { draft, authorsText, kwText, tagsText };
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
 
   useEffect(() => {
-    setTab('ficha');
     scrollRef.current?.scrollTo({ top: 0 });
   }, [item?.id]);
 
   useEffect(() => {
     const externalReset = resetRef.current !== resetToken;
     resetRef.current = resetToken;
-    const current = draftRef.current;
+    const current = latestRef.current.draft;
+    // Ao trocar de item com edição pendente, salva o rascunho anterior antes de descartá-lo.
+    if (item?.id !== current?.id && dirtyRef.current) {
+      void saveRef.current();
+    }
     // Marcações salvas no leitor de PDF não descartam um rascunho em edição.
     // Um recarregamento explícito do GitHub (resetToken) descarta o rascunho.
     if (!externalReset && item && current && current.id === item.id && dirtyRef.current) {
@@ -295,130 +305,163 @@ export function ItemDetail({
       return;
     }
     setDraft(item);
-    draftRef.current = item;
     setAuthorsText(item ? authorsToText(item.authors) : '');
     setKwText(item ? keywordsToText(item.keywords) : '');
     setTagsText(item ? keywordsToText(item.tags) : '');
+    dirtyRef.current = false;
     setDirty(false);
-    setShowAllRefs(false);
   }, [item?.id, item?.modified, resetToken]);
+
+  function buildFinalFrom(d: Item, aText: string, kText: string, tText: string): Item {
+    return {
+      ...d,
+      title: cleanText(d.title),
+      authors: textToAuthors(aText),
+      keywords: textToKeywords(kText),
+      tags: textToKeywords(tText),
+      annotations: d.annotations ?? [],
+      modified: nowIso(),
+    };
+  }
+
+  /**
+   * Salva o rascunho atual. Se uma gravação já estiver em andamento, marca para repetir depois;
+   * se o usuário continuou editando durante a gravação, salva de novo sem perder a última alteração.
+   */
+  async function performSave(): Promise<boolean> {
+    const snap = latestRef.current;
+    if (!dirtyRef.current || !snap.draft) return true;
+    if (savingRef.current) {
+      queueRef.current = true;
+      return false;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    let ok = false;
+    try {
+      ok = await onSaveRef.current(buildFinalFrom(snap.draft, snap.authorsText, snap.kwText, snap.tagsText));
+    } catch {
+      ok = false;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+    let unchanged = false;
+    if (ok) {
+      const cur = latestRef.current;
+      unchanged =
+        cur.draft === snap.draft &&
+        cur.authorsText === snap.authorsText &&
+        cur.kwText === snap.kwText &&
+        cur.tagsText === snap.tagsText;
+      if (unchanged && !queueRef.current) {
+        dirtyRef.current = false;
+        setDirty(false);
+      }
+    }
+    const again = queueRef.current || (ok && dirtyRef.current && !unchanged);
+    queueRef.current = false;
+    if (again && dirtyRef.current) return performSave();
+    return ok;
+  }
 
   /* Salva sozinho, pouco depois da última alteração (sem botão Salvar). */
   const saveRef = useRef<() => Promise<boolean>>(async () => false);
+  saveRef.current = performSave;
+
   useEffect(() => {
     if (!dirty) return;
     const t = window.setTimeout(() => void saveRef.current(), 900);
     return () => window.clearTimeout(t);
   }, [dirty, draft, authorsText, kwText, tagsText]);
 
+  // Ao fechar o painel/leitor com edição pendente, grava imediatamente.
+  const flushRef = useRef<() => void>(() => {});
+  flushRef.current = () => {
+    if (dirtyRef.current && latestRef.current.draft) void saveRef.current();
+  };
+  useEffect(() => () => flushRef.current(), []);
+
   if (!item || !draft) {
     return (
       <aside className="detail empty-detail">
         <div className="empty-detail-inner">
           <div className="empty-mark"><Icon name="book" size={20} /></div>
-          
         </div>
       </aside>
     );
   }
 
-  function patch(p: Partial<Item>) {
-    setDraft((d) => (d ? { ...d, ...p } : d));
+  function touch() {
+    dirtyRef.current = true;
     setDirty(true);
   }
 
-  function buildFinal(): Item {
-    const d = draft as Item;
-    return {
-      ...d,
-      title: cleanText(d.title),
-      authors: textToAuthors(authorsText),
-      keywords: textToKeywords(kwText),
-      tags: textToKeywords(tagsText),
-      annotations: d.annotations ?? [],
-      modified: nowIso(),
-    };
+  function patch(p: Partial<Item>) {
+    setDraft((d) => (d ? { ...d, ...p } : d));
+    touch();
   }
-
-  async function handleSave(): Promise<boolean> {
-    if (saving) return false;
-    setSaving(true);
-    const snap = draftRef.current;
-    const ok = await onSave(buildFinal());
-    setSaving(false);
-    if (ok && draftRef.current === snap) setDirty(false);
-    return ok;
-  }
-
-  saveRef.current = handleSave;
 
   async function handleEnrich() {
     if (enriching || busy) return;
     setEnriching(true);
     try {
-      let target = draft as Item;
-      if (dirty) {
-        const ok = await handleSave();
-        if (!ok) return;
-        target = draftRef.current as Item;
+      if (dirtyRef.current) {
+        const ok = await performSave();
+        if (!ok && dirtyRef.current) return;
       }
-      await onEnrich(target);
+      const cur = latestRef.current;
+      if (!cur.draft) return;
+      await onEnrich(buildFinalFrom(cur.draft, cur.authorsText, cur.kwText, cur.tagsText));
     } finally {
       setEnriching(false);
     }
+  }
+
+  async function handleExtractRefs() {
+    if (!onExtractRefs || !item) return;
+    if (dirtyRef.current) {
+      const ok = await performSave();
+      if (!ok && dirtyRef.current) return;
+    }
+    await onExtractRefs(item);
   }
 
   const savedItem = item;
 
   function discard() {
     setDraft(savedItem);
-    draftRef.current = savedItem;
     setAuthorsText(authorsToText(savedItem.authors));
     setKwText(keywordsToText(savedItem.keywords));
     setTagsText(keywordsToText(savedItem.tags));
+    dirtyRef.current = false;
     setDirty(false);
   }
 
   const enriched = Boolean(item.enrichedAt);
-  const concepts = draft.concepts ?? [];
-  const keywordsPlus = draft.keywordsPlus ?? [];
-  const annotations = (draft.annotations ?? []).slice().sort((a, b) => a.page - b.page || a.created.localeCompare(b.created));
+  const liveAuthors = textToAuthors(authorsText);
   const tags = textToKeywords(tagsText);
   const isImportant = tags.includes('importante');
   function toggleImportantDraft() {
     const next = isImportant ? tags.filter((t) => t !== 'importante') : [...tags, 'importante'];
     setTagsText(keywordsToText(next));
-    setDirty(true);
+    touch();
   }
   const year = draft.year;
-  const perYear =
-    typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
-  const show = (_name: string, _v: unknown) => true;
-  const FIELD_ICONS: Array<[string, unknown]> = [
-    ['Ano', draft.year], ['DOI', draft.doi], ['Periódico / fonte', draft.source], ['Volume', draft.volume], ['Número', draft.issue],
-    ['Páginas', draft.pages], ['Idioma', draft.language], ['URL', draft.url], ['Editora', draft.publisher], ['ISSN / ISBN', draft.issn || draft.isbn], ['Resumo', draft.abstract],
-  ];
-  void FIELD_ICONS;
   const references = draft.references ?? [];
-  const refsShown = showAllRefs ? references : references.slice(0, 25);
   const displayTitle = draft.title || 'Sem título';
 
   function addTag(raw: string) {
-    const clean = raw.trim().replace(/^#/, '');
-    if (!clean) return;
-    const next = uniqueStrings([...textToKeywords(tagsText), clean]);
+    const parts = raw.split(/[;,\n]+/).map((s) => s.trim().replace(/^#/, '')).filter(Boolean);
+    if (!parts.length) return;
+    const next = uniqueStrings([...textToKeywords(tagsText), ...parts]);
     setTagsText(keywordsToText(next));
-    setDirty(true);
-  }
-
-  function addFolder(raw: string) {
-    const clean = raw.trim();
-    if (!clean) return;
-    patch({ collections: uniqueStrings([...(draft?.collections ?? []), clean]) });
+    touch();
   }
 
   async function copyItem(kind: 'abnt' | 'bibtex' | 'key' | 'doi') {
-    const final = buildFinal();
+    if (!draft) return;
+    const final = buildFinalFrom(draft, authorsText, kwText, tagsText);
     let text = '';
     let label = '';
     if (kind === 'abnt') {
@@ -512,8 +555,8 @@ export function ItemDetail({
             </div>
           )}
           <div className="d-byline">
-            {draft.authors.length > 0 && <span>{draft.authors.slice(0, 6).map((a) => formatAuthorFull(a)).join('; ')}</span>}
-            {draft.authors.length > 6 && <span> +{draft.authors.length - 6}</span>}
+            {liveAuthors.length > 0 && <span>{liveAuthors.slice(0, 6).map((a) => formatAuthorFull(a)).join('; ')}</span>}
+            {liveAuthors.length > 6 && <span> +{liveAuthors.length - 6}</span>}
             {(year || draft.source) && (
               <span className="d-source">
                 {year ? ` ${year}` : ''}
@@ -555,14 +598,13 @@ export function ItemDetail({
                 <TagField
                   field="autor"
                   label="Autores"
-                  icon="users"
                   values={authorsText.split('\n').map((x) => x.trim()).filter(Boolean)}
-                  onChange={(v) => { setAuthorsText(v.join('\n')); setDirty(true); }}
+                  onChange={(v) => { setAuthorsText(v.join('\n')); touch(); }}
                   onToggleFilter={onToggleFilter}
                   isFilterActive={isFilterActive}
                 />
               </div>
-              <label hidden={!show("Ano", draft.year)}>
+              <label>
                 <span>Ano</span>
                 <input
                   className="input"
@@ -574,43 +616,47 @@ export function ItemDetail({
                   }}
                 />
               </label>
-              <label hidden={!show("DOI", draft.doi)}>
+              <label>
                 <span>DOI</span>
-                <input className="input mono" value={draft.doi ?? ''} onChange={(e) => patch({ doi: e.target.value })} />
+                <input className="input mono" value={draft.doi ?? ''} title={draft.doi ?? ''} onChange={(e) => patch({ doi: e.target.value })} />
               </label>
-              <label className="span2" hidden={!show("Periódico / fonte", draft.source)}>
+              <label className="span2">
                 <span>Periódico / fonte</span>
-                <input className="input" value={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
+                <input className="input" value={draft.source ?? ''} title={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
               </label>
-              <label hidden={!show("Volume", draft.volume)}>
+              <label>
                 <span>Volume</span>
                 <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
               </label>
-              <label hidden={!show("Número", draft.issue)}>
+              <label>
                 <span>Número</span>
                 <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
               </label>
-              <label hidden={!show("Páginas", draft.pages)}>
+              <label>
                 <span>Páginas</span>
                 <input className="input" value={draft.pages ?? ''} onChange={(e) => patch({ pages: e.target.value })} />
               </label>
-              <label hidden={!show("Idioma", draft.language)}>
+              <label>
                 <span>Idioma</span>
                 <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
               </label>
-              <label className="span2" hidden={!show("URL", draft.url)}>
+              <label className="span2">
                 <span>URL</span>
-                <input className="input" value={draft.url ?? ''} onChange={(e) => patch({ url: e.target.value })} />
+                <input className="input" value={draft.url ?? ''} title={draft.url ?? ''} onChange={(e) => patch({ url: e.target.value })} />
               </label>
-              <label hidden={!show("Editora", draft.publisher)}>
+              <label>
                 <span>Editora</span>
-                <input className="input" value={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
+                <input className="input" value={draft.publisher ?? ''} title={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
               </label>
-              <label hidden={!show("ISSN / ISBN", (draft.issn || draft.isbn))}>
-                <span>ISSN / ISBN</span>
-                <input className="input" value={draft.issn || draft.isbn || ''} onChange={(e) => patch({ issn: e.target.value })} />
+              <label>
+                <span>ISSN</span>
+                <input className="input" value={draft.issn ?? ''} onChange={(e) => patch({ issn: e.target.value })} />
               </label>
-              <label className="span2" hidden={!show("Resumo", draft.abstract)}>
+              <label>
+                <span>ISBN</span>
+                <input className="input" value={draft.isbn ?? ''} onChange={(e) => patch({ isbn: e.target.value })} />
+              </label>
+              <label className="span2">
                 <span>
                   Resumo {draft.abstractSource && <em>{sourceLabel(draft.abstractSource)}</em>}
                 </span>
@@ -618,7 +664,6 @@ export function ItemDetail({
                   className="input textarea"
                   rows={5}
                   value={draft.abstract ?? ''}
-                  
                   onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
                 />
               </label>
@@ -626,11 +671,20 @@ export function ItemDetail({
                 <TagField
                   field="kw"
                   label="Palavras-chave"
-                  icon="tag"
                   values={textToKeywords(kwText)}
-                  onChange={(v) => { setKwText(keywordsToText(v)); setDirty(true); }}
+                  onChange={(v) => { setKwText(keywordsToText(v)); touch(); }}
                   onToggleFilter={onToggleFilter}
                   isFilterActive={isFilterActive}
+                  splitPattern={/[;,\n]+/}
+                />
+              </div>
+              <div className="span2 tf-row">
+                <TagField
+                  field="pasta"
+                  label="Pastas"
+                  values={draft.collections ?? []}
+                  onChange={(v) => patch({ collections: v })}
+                  suggestions={folders}
                 />
               </div>
               {(draft.institutions?.length ?? 0) > 0 && (
@@ -638,7 +692,6 @@ export function ItemDetail({
                   <TagField
                     field="ies"
                     label="IES"
-                    icon="building"
                     values={draft.institutions ?? []}
                     onChange={(v) => patch({ institutions: v })}
                     onToggleFilter={onToggleFilter}
@@ -651,7 +704,6 @@ export function ItemDetail({
                   <TagField
                     field="pais"
                     label="País"
-                    icon="globe"
                     values={draft.countries ?? []}
                     display={(c) => countryName(c) || c}
                     onChange={(v) => patch({ countries: v })}
@@ -660,6 +712,73 @@ export function ItemDetail({
                   />
                 </div>
               )}
+              {(draft.keywordsPlus?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="kwp"
+                    label="Palavras-chave indexadas"
+                    values={draft.keywordsPlus ?? []}
+                    onChange={(v) => patch({ keywordsPlus: v })}
+                    splitPattern={/[;,\n]+/}
+                  />
+                </div>
+              )}
+              {(draft.subjects?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="areas"
+                    label="Áreas"
+                    values={draft.subjects ?? []}
+                    onChange={(v) => patch({ subjects: v })}
+                  />
+                </div>
+              )}
+              {(draft.topics?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="topicos"
+                    label="Tópicos"
+                    values={draft.topics ?? []}
+                    onChange={(v) => patch({ topics: v })}
+                  />
+                </div>
+              )}
+              {(draft.concepts?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="conceitos"
+                    label="Conceitos"
+                    values={(draft.concepts ?? []).map((c) => c.name)}
+                    onChange={(names) => {
+                      const prev = new Map((draft.concepts ?? []).map((c) => [c.name, c]));
+                      patch({ concepts: names.map((name) => prev.get(name) ?? { name }) });
+                    }}
+                    splitPattern={/[;,\n]+/}
+                  />
+                </div>
+              )}
+              {(draft.affiliations?.length ?? 0) > 0 && (
+                <div className="span2 tf-row">
+                  <TagField
+                    field="vinculos"
+                    label="Vínculos"
+                    values={draft.affiliations ?? []}
+                    onChange={(v) => patch({ affiliations: v })}
+                    splitPattern={/\n+/}
+                  />
+                </div>
+              )}
+            </div>
+            <div className="d-meta-actions">
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => void handleEnrich()}
+                disabled={busy || enriching || saving}
+                title={enriched ? `Atualizar metadados (última vez em ${new Date(item.enrichedAt as string).toLocaleDateString('pt-BR')})` : 'Buscar metadados via Crossref, Europe PMC e OpenAlex'}
+              >
+                <Icon name="refresh" size={14} /> {enriched ? 'Atualizar metadados' : 'Buscar metadados'}
+              </button>
             </div>
           </div>
           </details>
@@ -681,7 +800,7 @@ export function ItemDetail({
                         aria-label={`Remover tag ${t}`}
                         onClick={() => {
                           setTagsText(keywordsToText(tags.filter((x) => x !== t)));
-                          setDirty(true);
+                          touch();
                         }}
                       >
                         <Icon name="x" size={10} />
@@ -730,113 +849,41 @@ export function ItemDetail({
           </div>
         )}
 
-        {(enriched || references.length > 0 || draft.attachments.length > 0) && (
-          <details className="d-fold" open={!enriched}>
-            <summary><Icon name="list" size={14} /> Referências <em className="count">{references.length}</em></summary>
-          <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
-            <div className="sec-meta icon-only">
+        {(references.length > 0 || draft.attachments.length > 0) && (
+          <details className="d-fold" open={references.length === 0 ? draft.attachments.length > 0 : !enriched}>
+            <summary><Icon name="doclist" size={14} /> Referências <em className="count">{references.length}</em></summary>
+            <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
               {onExtractRefs && draft.attachments.length > 0 && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => void onExtractRefs(item)}
-                  disabled={busy || saving}
-                  title="Ler as referências do PDF"
-                  aria-label="Ler as referências do PDF"
-                >
-                  <Icon name="doclist" size={15} />
-                </button>
+                <div className="ref-tools">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void handleExtractRefs()}
+                    disabled={busy || saving}
+                    title="Ler a lista de referências do PDF anexado"
+                  >
+                    <Icon name="doclist" size={14} /> Ler referências do PDF
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={handleEnrich}
-                disabled={busy || enriching || saving}
-                title={enriched ? `Atualizar metadados (última vez em ${new Date(item.enrichedAt as string).toLocaleDateString('pt-BR')})` : 'Buscar metadados'}
-                aria-label="Buscar metadados"
-              >
-                <Icon name="refresh" size={15} />
-              </button>
-            </div>
-
-            {(keywordsPlus.length > 0 ||
-              concepts.length > 0 ||
-              (draft.subjects?.length ?? 0) > 0 ||
-              (draft.topics?.length ?? 0) > 0 ||
-              (draft.countries?.length ?? 0) > 0 ||
-              (draft.institutions?.length ?? 0) > 0 ||
-              (draft.affiliations?.length ?? 0) > 0) ? (
-              <section className="d-card d-stack">
-                <h4 className="d-card-title">Classificação</h4>
-                {keywordsPlus.length > 0 && (
-                  <div className="kv-block">
-                    <div className="mini-label">Palavras-chave indexadas <em>MeSH</em></div>
-                    <div className="chips">
-                      {keywordsPlus.map((k) => (
-                        <span className="chip" key={k}>{k}</span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {concepts.length > 0 && (
-                  <div className="kv-block">
-                    <div className="mini-label">Conceitos</div>
-                    <div className="chips">
-                      {concepts.map((c) => (
-                        <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {(draft.subjects?.length ?? 0) > 0 && (
-                  <div className="kv"><b>Áreas</b><span>{draft.subjects!.join(' · ')}</span></div>
-                )}
-                {(draft.topics?.length ?? 0) > 0 && (
-                  <div className="kv"><b>Tópicos</b><span>{draft.topics!.join(' · ')}</span></div>
-                )}
-                {(draft.countries?.length ?? 0) > 0 && (
-                  <div className="kv"><b>Países</b><span>{uniqueStrings(draft.countries!.map(countryName).filter(Boolean)).join(' · ')}</span></div>
-                )}
-                {(draft.institutions?.length ?? 0) > 0 && (
-                  <div className="kv"><b>IES</b><span>{draft.institutions!.join('; ')}</span></div>
-                )}
-                {(draft.affiliations?.length ?? 0) > 0 && (
-                  <details className="sub-det">
-                    <summary>Vínculos institucionais ({draft.affiliations!.length})</summary>
-                    <ul className="ref-list">
-                      {draft.affiliations!.map((a, i) => (
-                        <li key={i}>{a}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </section>
-            ) : null}
-
-            <section className="d-card d-stack">
               {references.length ? (
-                <>
-                  <RefList
-                    refs={references}
-                    pages={draft.refPages}
-                    onChange={(refs, pages) => patch({ references: refs, refPages: pages })}
-                    onLocate={(i) => {
-                      const att = draft.attachments[0];
-                      if (att) onOpenAttachment(item, att, draft.refPages?.[i] || undefined, references[i]);
-                    }}
-                  />
-                </>
-              ) : null}
-              {draft.referencedWorks?.length > 0 && (
-                <details className="sub-det subtle">
-                  <summary>Detalhes técnicos</summary>
-                  
-                </details>
+                <RefList
+                  refs={references}
+                  pages={draft.refPages}
+                  onChange={(refs, pages) => patch({ references: refs, refPages: pages })}
+                  onLocate={(i) => {
+                    const att = draft.attachments.find((a) => a.fileId) ?? draft.attachments[0];
+                    if (att) onOpenAttachment(item, att, draft.refPages?.[i] || undefined, references[i]);
+                  }}
+                />
+              ) : (
+                <p className="hint">
+                  {draft.attachments.length > 0
+                    ? 'Nenhuma referência lida ainda. Use o botão acima para ler a lista do PDF ou selecione o texto das referências no leitor.'
+                    : 'Nenhuma referência cadastrada.'}
+                </p>
               )}
-            </section>
-          </div>
+            </div>
           </details>
         )}
 

@@ -3906,3 +3906,181 @@ select.d-type{border-radius:999px;border:0;background:#f3f4f6;padding:5px 12px;f
 .detail.embedded .d-nav,
 .detail.embedded .d-step{display:none!important}
 @media (max-width:1100px){.pdf-right{display:none}}
+
+/* ===================== Ajustes após auditoria da interface ===================== */
+
+/* 1. Painéis e lista: colunas fluidas, sem rolagem horizontal e título com mais espaço */
+.workspace { grid-template-columns: 220px minmax(0, 1fr) 400px; }
+.workspace:not(.has-detail) { grid-template-columns: 220px minmax(0, 1fr) 0; }
+.workspace.side-collapsed { grid-template-columns: 68px minmax(0, 1fr) 400px; }
+.workspace.side-collapsed:not(.has-detail) { grid-template-columns: 68px minmax(0, 1fr) 0; }
+.c-sel { width: auto; }
+@media (min-width: 761px) {
+  .tbl-head, .item-row {
+    grid-template-columns: 44px minmax(0, 3.1fr) minmax(0, 1.2fr) 44px minmax(0, 1.55fr) 38px;
+    column-gap: 8px;
+    padding: 0 10px;
+  }
+  .tbl-head { height: 34px; }
+}
+
+/* 2. Tipografia mais legível (textos auxiliares e navegação) */
+.side-item, .tag-row, .ftree-name { font-size: 13px; }
+.ftree-name em, .ind-n, .ref-pg, .tag-row em, .side-item em { font-size: 12px; }
+.tagfield-input, .tchip { font-size: 13px; }
+.ref-text, .ref-edit { font-size: 13px; }
+select.d-type { font-size: 13px; }
+.c-h { font-size: 12.5px; }
+.d-info .form-grid label > span { font-size: 12.5px; }
+.d-info .form-grid .input { font-size: 13.5px; }
+.d-byline, .d-byline .d-source i { font-size: 12.5px; }
+.saved-note { font-size: 12.5px; }
+
+/* 3. Campos de chips: rótulo visível e botão de remover sempre acessível (inclusive toque/teclado) */
+.tagfield-label {
+  display: block;
+  flex: none;
+  padding: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.tchip .tchip-x { display: inline-flex; align-items: center; opacity: .55; }
+.tchip:hover .tchip-x, .tchip:focus-within .tchip-x { display: inline-flex; opacity: 1; }
+.tchip:not(:hover) .tchip-label { padding-right: 3px; }
+
+/* 4. Pastas: ações visíveis e input de renomear */
+.ftree-edit, .ftree-del {
+  border: none;
+  background: none;
+  width: 20px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+.ftree-add, .ftree-edit, .ftree-del { opacity: .55; }
+.ftree-row:hover .ftree-add, .ftree-row:hover .ftree-edit, .ftree-row:hover .ftree-del,
+.ftree-row:focus-within .ftree-add, .ftree-row:focus-within .ftree-edit, .ftree-row:focus-within .ftree-del { opacity: 1; }
+.ftree-del:hover { color: var(--danger); }
+.ftree-row .ftree-input { flex: 1; min-width: 0; width: auto; margin: 2px 4px; }
+
+/* 5. Popover de filtros e ações do detalhe */
+.filters-wrap .icon-btn { position: relative; }
+.filters-wrap .icon-btn.on { background: var(--accent-soft); color: var(--accent-deep); }
+.filters-pop .fp-row, .filters-pop .fp-title, .filters-pop .fp-foot { font-size: 12.5px; }
+.filter-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.d-meta-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 4px; }
+.ref-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 6. Leitor de PDF no celular: painel de marcações vira gaveta e o PDF ocupa a tela */
+.pdf-side-toggle { display: none; }
+.pdf-side-scrim { display: none; }
+@media (max-width: 900px) {
+  .pdf-side-toggle { display: inline-flex; align-items: center; gap: 4px; }
+  .pdf-body { position: relative; }
+  .pdf-left {
+    display: flex;
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 10;
+    width: min(300px, 84vw);
+    transform: translateX(-102%);
+    transition: transform 0.2s var(--ease);
+    box-shadow: var(--shadow-lg);
+    background: #fff;
+  }
+  .pdf-left.open { transform: none; }
+  .pdf-side-scrim { display: block; position: absolute; inset: 0; z-index: 5; background: rgba(20, 30, 50, 0.25); }
+  .pdf-topbar { padding: 6px 10px; gap: 6px; }
+  .pdf-title span { max-width: 46vw; }
+  .pdf-left .pdf-tab em { font-size: 12px; }
+}
+
+/* 7. Entre 901 e 1240px a barra lateral vira gaveta (como no celular), liberando espaço para lista + detalhe */
+@media (min-width: 901px) and (max-width: 1240px) {
+  .side-toggle { display: grid; }
+  .sidebar {
+    display: flex;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 80;
+    width: min(286px, 86vw);
+    transform: translateX(-102%);
+    transition: transform 0.2s var(--ease);
+    box-shadow: none;
+  }
+  .sidebar.open { transform: none; box-shadow: var(--shadow-lg); }
+  .side-mobile-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 10px 10px 14px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .side-mobile-head .brand { min-width: 0; }
+  .side-backdrop { display: block; position: fixed; inset: 0; z-index: 70; background: rgba(27, 26, 23, 0.32); }
+  .workspace, .workspace.has-detail, .workspace.side-collapsed { grid-template-columns: minmax(0, 1fr) 360px; }
+  .workspace:not(.has-detail), .workspace.side-collapsed:not(.has-detail) { grid-template-columns: minmax(0, 1fr); }
+  .workspace.is-matrix, .workspace.side-collapsed.is-matrix { grid-template-columns: minmax(0, 1fr); }
+  .side-collapsed .sidebar .side-item span,
+  .side-collapsed .sidebar .side-item em { display: inline; }
+  .side-collapsed .sidebar .side-group:not(:first-child) { display: block; }
+  .side-collapsed .sidebar .account-text { display: flex; }
+  .side-collapsed .sidebar .account-chev { display: inline-block; }
+  .side-collapsed .sidebar .side-item { justify-content: flex-start; padding-left: 10px; padding-right: 10px; }
+  .side-collapsed .sidebar .side-account { flex-direction: row; }
+  .side-collapsed .sidebar .account-btn { flex: 1; padding: 6px 8px; }
+}
+
+/* 8. Celular: topbar com duas linhas de verdade (busca visível) e rodapé de salvamento fixo */
+@media (max-width: 900px) {
+  .topbar {
+    height: auto !important;
+    min-height: 56px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .topbar .brand { align-self: center; padding-bottom: 0; }
+  .topbar .search-wrap {
+    order: 3;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    align-self: stretch;
+    padding-bottom: 0;
+  }
+  .topbar-right { align-self: center; padding-bottom: 0; margin-left: auto; }
+  .topbar .side-toggle { align-self: center; }
+  .detail { overflow: visible; }
+  .d-foot { background: var(--panel); }
+}

@@ -1,6 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Attachment, Item, ItemType } from '../types';
-import { abntCitation, bibtexForItem, citationKeyFor, copyText } from '../lib/citations';
+import {
+  CITATION_STYLES,
+  bibtexForItem,
+  citationFor,
+  citationKeyFor,
+  citationStyleLabel,
+  copyText,
+  risForItem,
+  type CitationStyle,
+} from '../lib/citations';
 import {
   cleanText,
   countryName,
@@ -311,6 +320,15 @@ export function ItemDetail({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [citeStyle, setCiteStyle] = useState<CitationStyle>(() => {
+    try {
+      const saved = localStorage.getItem('lsd_citation_style');
+      if (saved && CITATION_STYLES.some((s) => s.id === saved)) return saved as CitationStyle;
+    } catch {
+      // localStorage indisponível: mantém o padrão
+    }
+    return 'abnt';
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -520,17 +538,29 @@ export function ItemDetail({
     touch();
   }
 
-  async function copyItem(kind: 'abnt' | 'bibtex' | 'key' | 'doi') {
+  function changeCiteStyle(next: CitationStyle) {
+    setCiteStyle(next);
+    try {
+      localStorage.setItem('lsd_citation_style', next);
+    } catch {
+      // sem persistência: só nesta sessão
+    }
+  }
+
+  async function copyItem(kind: 'citation' | 'bibtex' | 'ris' | 'key' | 'doi') {
     if (!draft) return;
     const final = buildFinalFrom(draft, authorsText, kwText, tagsText);
     let text = '';
     let label = '';
-    if (kind === 'abnt') {
-      text = abntCitation(final);
-      label = 'Citação ABNT';
+    if (kind === 'citation') {
+      text = citationFor(final, citeStyle);
+      label = `Citação ${citationStyleLabel(citeStyle)}`;
     } else if (kind === 'bibtex') {
       text = bibtexForItem(final);
       label = 'BibTeX';
+    } else if (kind === 'ris') {
+      text = risForItem(final);
+      label = 'RIS';
     } else if (kind === 'key') {
       text = citationKeyFor(final);
       label = 'Chave de citação';
@@ -545,7 +575,8 @@ export function ItemDetail({
     }
     const ok = await copyText(text);
     copyMenuRef.current?.removeAttribute('open');
-    onToast?.(ok ? 'success' : 'error', ok ? `${label} copiado.` : `Não foi possível copiar ${label}.`);
+    const done = label.startsWith('Citação') ? `${label} copiada.` : `${label} copiado.`;
+    onToast?.(ok ? 'success' : 'error', ok ? done : `Não foi possível copiar ${label}.`);
   }
 
   const shouty = isShoutyTitle(draft.title);
@@ -575,11 +606,14 @@ export function ItemDetail({
                   <Icon name="copy" size={13} /> <Icon name="chevron" size={11} />
                 </summary>
                 <div className="more-pop">
-                  <button type="button" onClick={() => void copyItem('abnt')}>
-                    <Icon name="quote" size={13} /> Citação ABNT
+                  <button type="button" onClick={() => void copyItem('citation')}>
+                    <Icon name="quote" size={13} /> Citação {citationStyleLabel(citeStyle)}
                   </button>
                   <button type="button" onClick={() => void copyItem('bibtex')}>
                     <span className="mp-tok">@</span> BibTeX
+                  </button>
+                  <button type="button" onClick={() => void copyItem('ris')}>
+                    <span className="mp-tok">RIS</span> RIS
                   </button>
                   <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
                     <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
@@ -625,6 +659,33 @@ export function ItemDetail({
                 {draft.source ? <i>{draft.source}</i> : null}
               </span>
             )}
+          </div>
+          <div className="cite-bar" role="group" aria-label="Copiar referência">
+            <select
+              className="cite-style"
+              aria-label="Estilo de citação"
+              title="Estilo de citação"
+              value={citeStyle}
+              onChange={(e) => changeCiteStyle(e.target.value as CitationStyle)}
+            >
+              {CITATION_STYLES.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => void copyItem('citation')}
+              title={`Copiar referência no estilo ${citationStyleLabel(citeStyle)}`}
+            >
+              <Icon name="copy" size={12} /> Copiar citação
+            </button>
+            <button type="button" className="btn sm" onClick={() => void copyItem('bibtex')} title="Copiar entrada BibTeX">
+              BibTeX
+            </button>
+            <button type="button" className="btn sm" onClick={() => void copyItem('ris')} title="Copiar registro RIS">
+              RIS
+            </button>
           </div>
 
         </header>

@@ -10,7 +10,7 @@ import { DemoStorage, GitHubStorage, base64ToBytes, bytesToBase64, normalizeRepo
 import { ConflictError } from '../src/types';
 import { abntInText, buildMatrix, matrixToCsv, matrixToLongCsv, matrixToMarkdown } from '../src/lib/matrix';
 import { categoryNames, migrateCategories } from '../src/lib/categories';
-import { analyzePaste } from '../src/lib/importers';
+import { analyzePaste, extractDoiFromHtml } from '../src/lib/importers';
 import { abntCitation, citationKeyFor } from '../src/lib/citations';
 import { facetCounts, matchesFacets, matchesQuery, parseQuery, type FacetKey } from '../src/lib/search';
 import { flattenOutline, searchPages } from '../src/lib/pdfnav';
@@ -1053,6 +1053,16 @@ describe('colar inteligente no adicionar', () => {
     expect(analyzePaste('https://pubmed.ncbi.nlm.nih.gov/12345678/')).toMatchObject({ kind: 'pmids', pmids: ['12345678'] });
     expect(analyzePaste('   ')).toEqual({ kind: 'empty' });
     expect(analyzePaste('texto qualquer sem identificador')).toEqual({ kind: 'unknown' });
+  });
+
+  it('reconhece link de PDF/artigo e extrai DOI da página HTML', () => {
+    expect(analyzePaste('https://exemplo.org/artigo.pdf')).toEqual({ kind: 'url', url: 'https://exemplo.org/artigo.pdf' });
+    expect(analyzePaste('https://arxiv.org/abs/1706.03762')).toEqual({ kind: 'url', url: 'https://arxiv.org/abs/1706.03762' });
+    expect(analyzePaste('https://exemplo.org/artigo?id=1')).toEqual({ kind: 'url', url: 'https://exemplo.org/artigo?id=1' });
+    expect(extractDoiFromHtml('<meta name="citation_doi" content="10.1177/1094428114562629">')).toBe('10.1177/1094428114562629');
+    expect(extractDoiFromHtml('<meta content="https://doi.org/10.1016/j.joi.2017.08.007" name="citation_doi">')).toBe('10.1016/j.joi.2017.08.007');
+    expect(extractDoiFromHtml('<p>DOI: 10.1000/xyz123.</p>')).toBe('10.1000/xyz123');
+    expect(extractDoiFromHtml('<p>Sem DOI aqui</p>')).toBe('');
   });
 });
 

@@ -3,7 +3,7 @@ import type { DragEvent } from 'react';
 import type { Item, Settings } from '../types';
 import { searchWorks, type SearchResult } from '../lib/enrich';
 import { doisFromPmids } from '../lib/europepmc';
-import { analyzePaste, parseImportText } from '../lib/importers';
+import { analyzePaste, extractDoiFromHtml, parseImportText } from '../lib/importers';
 import { formatAuthorsShort, itemTypeLabel } from '../lib/util';
 import { Icon } from './Icon';
 
@@ -101,10 +101,60 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
       }
       return;
     }
+    if (analysis.kind === 'url') {
+      setSubmitting(true);
+      try {
+        await addFromUrl(analysis.url);
+      } catch (e) {
+        setPasteError(e instanceof Error ? e.message : 'Não foi possível ler o link.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     // DOIs e URLs doi.org
     setSubmitting(true);
     await onAddDois(analysis.dois.join('\n'));
     setSubmitting(false);
+    onClose();
+  }
+
+  /** Link de artigo ou de PDF: tenta baixar o PDF, depois o DOI (arXiv e metatags da página). */
+  async function addFromUrl(url: string) {
+    const ax = url.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}|[a-z-]+\/[0-9]{7})(?:v\d+)?/i);
+    if (ax) {
+      await onAddDois(`10.48550/arXiv.${ax[1]}`);
+      onClose();
+      return;
+    }
+    const looksPdf = /\.pdf($|[?#])/i.test(url) || /\/pdf(\/|$)/i.test(url);
+    const fallbackName = (url.split('/').pop() || 'artigo.pdf').split('?')[0].replace(/\.pdf$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 80) || 'artigo';
+    if (looksPdf) {
+      const { fetchPdfFile } = await import('../lib/findpdf');
+      const file = await fetchPdfFile(url, fallbackName + '.pdf');
+      if (!file) throw new Error('O link não devolveu um PDF acessível (pode exigir login ou bloquear o download). Baixe o arquivo e use a aba PDF.');
+      await onAddPdfs([file]);
+      onClose();
+      return;
+    }
+    let res: Response;
+    try {
+      res = await fetch(url, { redirect: 'follow' });
+    } catch {
+      throw new Error('O site bloqueou a leitura direta da página. Baixe o PDF e use a aba PDF, ou cole o DOI.');
+    }
+    if (!res.ok) throw new Error(`A página respondeu ${res.status}. Verifique o link ou cole o DOI.`);
+    const ct = res.headers.get('content-type') || '';
+    if (/pdf/i.test(ct)) {
+      const blob = await res.blob();
+      await onAddPdfs([new File([blob], fallbackName + '.pdf', { type: 'application/pdf' })]);
+      onClose();
+      return;
+    }
+    const html = await res.text();
+    const doi = extractDoiFromHtml(html);
+    if (!doi) throw new Error('Abri a página, mas não encontrei um DOI. Cole o DOI, o BibTeX/RIS ou use a aba PDF.');
+    await onAddDois(doi);
     onClose();
   }
 
@@ -186,7 +236,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="tabs">
           {(
             [
-              ['doi', 'Colar'],
+              ['doi', 'Colar referência'],
               ['title', 'Título'],
               ['pdf', 'PDF'],
               ['import', 'Importar Zotero'],
@@ -201,7 +251,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         {tab === 'doi' && (
           <div className="modal-body">
             <div className="paste-head">
-              <label className="field-label" htmlFor="doi-input">Colar DOI, URL, PMID, BibTeX, RIS ou CSL JSON</label>
+              <label className="field-label" htmlFor="doi-input">Colar DOI, link de artigo ou de PDF, PMID, BibTeX, RIS ou CSL JSON</label>
               <button
                 type="button"
                 className="btn sm"
@@ -217,7 +267,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
               className="input textarea mono"
               rows={6}
               autoFocus
-              placeholder={'10.1177/1094428114562629\nhttps://doi.org/10.1016/j.jbusres.2021.04.070\nPMID: 28912345\n@article{chave, title={...}}\nTY  - JOUR …'}
+              placeholder={'10.1177/1094428114562629\nhttps://doi.org/10.1016/j.jbusres.2021.04.070\nhttps://exemplo.org/artigo.pdf\nPMID: 28912345\n@article{chave, title={...}}\nTY  - JOUR …'}
               value={doiText}
               onChange={(e) => {
                 setDoiText(e.target.value);
@@ -232,6 +282,11 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
             {analysis.kind === 'pmids' && (
               <div className="paste-detect">
                 <Icon name="check" size={13} /> {analysis.pmids.length} PMID(s) reconhecido(s) — o DOI é buscado no Europe PMC.
+              </div>
+            )}
+            {analysis.kind === 'url' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> Link reconhecido — vou tentar baixar o PDF ou ler o DOI da página.
               </div>
             )}
             {analysis.kind === 'bibliography' && (
@@ -273,7 +328,9 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                       ? `Adicionar ${analysis.pmids.length} PMID(s)`
                       : analysis.kind === 'dois' && analysis.dois.length > 1
                         ? `Adicionar ${analysis.dois.length} DOIs`
-                        : 'Adicionar'}
+                        : analysis.kind === 'url'
+                          ? 'Adicionar do link'
+                          : 'Adicionar'}
               </button>
             </div>
           </div>

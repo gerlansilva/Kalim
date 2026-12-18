@@ -48,6 +48,7 @@ import {
   formatAuthorsShort,
   formatBytes,
   formatDoiUrl,
+  itemTypeLabel,
   normalizeDoi,
   normalizeTitle,
   nowIso,
@@ -122,9 +123,9 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [sort, setSort] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const clickSort = (k: SortKey) => {
-    if (sort === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSort(k); setSortDir('asc'); }
+  const changeSort = (k: SortKey) => {
+    setSort(k);
+    setSortDir(k === 'added' || k === 'year' || k === 'citations' ? 'desc' : 'asc');
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
@@ -1898,7 +1899,31 @@ export default function App() {
               <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
-              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
+              <div className="sortbox head-sort">
+                <select
+                  value={sort}
+                  onChange={(e) => changeSort(e.target.value as SortKey)}
+                  aria-label="Ordenar por"
+                  title="Ordenar por"
+                >
+                  <option value="added">Data de adição</option>
+                  <option value="title">Título</option>
+                  <option value="author">Autor</option>
+                  <option value="year">Ano</option>
+                  <option value="source">Publicação</option>
+                  <option value="citations">Citações</option>
+                </select>
+                <button
+                  type="button"
+                  className="icon-btn sort-dir"
+                  onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  title={sortDir === 'asc' ? 'Ordem crescente' : 'Ordem decrescente'}
+                  aria-label={sortDir === 'asc' ? 'Ordem crescente (alternar)' : 'Ordem decrescente (alternar)'}
+                >
+                  <Icon name="chevron" size={12} style={{ transform: sortDir === 'asc' ? 'rotate(180deg)' : undefined }} />
+                </button>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, link, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
               <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
@@ -1992,15 +2017,6 @@ export default function App() {
           </div>
 
           <div className="item-list" role="grid" aria-label="Itens">
-            <div className="tbl-head" role="row">
-              <span className="c-sel" />
-              {([['title', 'Título', 'c-title'], ['author', 'Autor', 'c-author'], ['year', 'Ano', 'c-year'], ['source', 'Publicação', 'c-source']] as Array<[SortKey, string, string]>).map(([k, label, cls]) => (
-                <button key={k} type="button" className={'c-h ' + cls + (sort === k ? ' on' : '')} onClick={() => clickSort(k)} title={k === 'year' ? 'Ordenar: mais antigos / mais novos' : 'Ordenar: A–Z / Z–A'}>
-                  {label}{sort === k && <span className={'sort-ar ' + sortDir}><Icon name="chevron" size={11} /></span>}
-                </button>
-              ))}
-              <span className="c-ind"><Icon name="file" size={13} /></span>
-            </div>
             {!ready && <div className="list-empty">Carregando…</div>}
             {ready && filteredItems.length === 0 && (
               <div className="list-empty">
@@ -2024,6 +2040,7 @@ export default function App() {
               const annCount = it.annotations?.length ?? 0;
               const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
               const note = (it.notes ?? '').trim();
+              const isImportant = (it.tags ?? []).includes(IMPORTANT_TAG);
               const childCount = it.attachments.length + (note ? 1 : 0);
               const expanded = expandedIds.has(it.id);
               return (
@@ -2048,33 +2065,59 @@ export default function App() {
                       <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
                       <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
                     </span>
-                    <span className="c-title" title={it.title}>
-                      {childCount > 0 ? (
-                        <button
-                          type="button"
-                          className={'row-expand' + (expanded ? ' open' : '')}
-                          aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
-                          aria-expanded={expanded}
-                          onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
-                        >
-                          <Icon name="chevron" size={11} />
-                        </button>
-                      ) : (
-                        <span className="row-expand" aria-hidden="true" />
-                      )}
-                      <span className="c-title-text">{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
-                    </span>
-                    <span className="c-author">{it.authors.length ? formatAuthorsShort(it.authors, 2) : ''}</span>
-                    <span className="c-year">{it.year ?? ''}</span>
-                    <span className="c-source" title={it.source}>{it.source ?? ''}</span>
-                    <span className="c-ind">
-                      {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
-                      {pdf && (
-                        <button type="button" className="pdf-pill" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
-                          <Icon name="file" size={14} />
-                        </button>
-                      )}
-                    </span>
+                    <div className="item-main">
+                      <div className="item-line">
+                        {childCount > 0 ? (
+                          <button
+                            type="button"
+                            className={'row-expand' + (expanded ? ' open' : '')}
+                            aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
+                            aria-expanded={expanded}
+                            onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
+                          >
+                            <Icon name="chevron" size={11} />
+                          </button>
+                        ) : (
+                          <span className="row-expand" aria-hidden="true" />
+                        )}
+                        <span className="item-title-row">
+                          <span className="c-title-text" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
+                          <button
+                            type="button"
+                            className={'row-star' + (isImportant ? ' on' : '')}
+                            title={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+                            aria-label={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+                            aria-pressed={isImportant}
+                            onClick={(e) => { e.stopPropagation(); toggleImportant(it); }}
+                          >
+                            <Icon name="star" size={13} />
+                          </button>
+                        </span>
+                        <span className="row-actions">
+                          {annCount > 0 && <em className="ind-n" title="Marcações no PDF">{annCount}</em>}
+                          {pdf && (
+                            <button type="button" className="pdf-pill row-pdf" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
+                              <Icon name="file" size={12} /> PDF
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="row-act"
+                            title="Excluir item"
+                            aria-label={`Excluir ${it.title || 'item'}`}
+                            onClick={(e) => { e.stopPropagation(); setDeleteTarget({ kind: 'item', item: it }); }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </span>
+                      </div>
+                      <div className="item-meta">
+                        {it.authors.length > 0 && <span className="meta-authors">{formatAuthorsShort(it.authors, 3)}</span>}
+                        {it.source && <span className="meta-source" title={it.source}>{it.source}</span>}
+                        {it.year != null && <span className="meta-year">{it.year}</span>}
+                        <span className="meta-type">{itemTypeLabel(it.itemType)}</span>
+                      </div>
+                    </div>
                   </div>
                   {expanded && childCount > 0 && (
                     <div className="item-children" role="group" aria-label={`Anexos e notas de ${it.title || 'item'}`}>

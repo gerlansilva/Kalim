@@ -7,14 +7,14 @@ export interface FindPdfResult {
   page?: string;
 }
 
-async function fetchPdf(url: string, name: string, ms = 20000): Promise<File | null> {
+export async function fetchPdfFile(url: string, name: string, ms = 20000): Promise<File | null> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(url, { signal: ctl.signal, redirect: 'follow' });
     if (!r.ok) return null;
     const blob = await r.blob();
-    if (blob.size < 2000) return null;
+    if (blob.size < 200) return null;
     const head = new TextDecoder('latin1').decode(await blob.slice(0, 5).arrayBuffer());
     if (!head.startsWith('%PDF')) return null;
     return new File([blob], name, { type: 'application/pdf' });
@@ -51,7 +51,7 @@ export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, 
     }
   }
   for (const u of pdfs) {
-    const file = await fetchPdf(u, name);
+    const file = await fetchPdfFile(u, name);
     if (file) return { file };
   }
   // Não deu para baixar daqui (muitos sites não permitem): devolve onde abrir.

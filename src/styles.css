@@ -4084,3 +4084,88 @@ select.d-type { font-size: 13px; }
   .detail { overflow: visible; }
   .d-foot { background: var(--panel); }
 }
+
+/* ===================== Estrutura estilo Zotero (painel e lista) ===================== */
+
+/* Painel do item: seções uniformes (Informações, Resumo, Anexos, Notas, Tags, Referências) */
+.detail-scroll > .d-fold > .d-pane {
+  background: transparent;
+  padding: 0 16px 14px;
+  gap: 8px;
+}
+.detail-scroll > .d-fold.d-info > .d-pane { padding: 0 0 12px; }
+.detail-scroll > .d-fold > .d-pane .input.textarea { width: 100%; }
+.d-fold > summary .src-tag {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--line-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.divider-label {
+  grid-column: 1 / -1;
+  margin: 10px 4px 0;
+  padding: 8px 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-top: 1px solid var(--line-soft);
+}
+.att-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 2px; }
+.detail-scroll > .d-fold > .d-pane .hint { padding: 0 4px; }
+.detail-scroll > .d-fold > .d-pane .tag-edit { padding: 0 2px; }
+
+/* Lista central: linhas expansíveis com anexos e notas (como itens-filhos do Zotero) */
+.item-row .c-title { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: visible; }
+.item-row .c-title svg { margin-right: 0; vertical-align: 0; color: inherit; }
+.c-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-title-text svg { margin-right: 5px; vertical-align: -2px; color: #b26a00; }
+.row-expand {
+  flex: none;
+  width: 18px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 5px;
+}
+.row-expand:hover { background: #e8eaed; color: var(--ink); }
+.row-expand svg { transform: rotate(-90deg); transition: transform 0.15s; }
+.row-expand.open svg { transform: none; }
+.item-children { display: flex; flex-direction: column; padding: 0 8px 4px; }
+.child-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 5px 10px 5px 64px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: 6px;
+}
+.child-row > svg { flex: none; color: var(--muted); }
+.child-row:hover { background: #f5f6f8; color: var(--ink); }
+.child-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.child-meta { flex: none; font-size: 11.5px; color: var(--muted-2); }
+@media (max-width: 760px) {
+  .child-row { padding-left: 42px; }
+  .item-row .c-title { overflow: hidden; }
+}
+.tbl-head .c-h.c-title { padding-left: 21px; }
+@media (max-width: 760px) {
+  .tbl-head { display: none; }
+}

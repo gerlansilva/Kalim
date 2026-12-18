@@ -29,6 +29,40 @@ const ITEM_TYPES: ItemType[] = [
   'other',
 ];
 
+type FieldKey = 'source' | 'volume' | 'issue' | 'pages' | 'publisher' | 'issn' | 'isbn';
+
+/** Campos de publicação que cada tipo de item mostra por padrão (como o esquema do Zotero). Campos com valor nunca somem. */
+const TYPE_FIELDS: Record<ItemType, FieldKey[]> = {
+  journalArticle: ['source', 'volume', 'issue', 'pages', 'issn'],
+  book: ['publisher', 'isbn', 'pages'],
+  bookSection: ['source', 'publisher', 'pages', 'isbn'],
+  conferencePaper: ['source', 'publisher', 'pages'],
+  thesis: ['publisher', 'pages'],
+  report: ['publisher', 'pages'],
+  preprint: ['publisher', 'pages'],
+  webpage: ['publisher'],
+  other: ['source', 'volume', 'issue', 'pages', 'publisher', 'issn', 'isbn'],
+};
+
+const SOURCE_LABEL: Record<ItemType, string> = {
+  journalArticle: 'Periódico',
+  book: 'Coleção / série',
+  bookSection: 'Livro',
+  conferencePaper: 'Anais do evento',
+  thesis: 'Fonte',
+  report: 'Fonte',
+  preprint: 'Fonte',
+  webpage: 'Fonte',
+  other: 'Fonte',
+};
+
+function publisherLabel(type: ItemType): string {
+  if (type === 'thesis' || type === 'report') return 'Instituição';
+  if (type === 'preprint') return 'Repositório';
+  if (type === 'webpage') return 'Site';
+  return 'Editora';
+}
+
 function authorsToText(authors: Item['authors']): string {
   return authors.map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.name)).join('\n');
 }
@@ -450,6 +484,16 @@ export function ItemDetail({
   const year = draft.year;
   const references = draft.references ?? [];
   const displayTitle = draft.title || 'Sem título';
+  const fieldValues: Record<FieldKey, string | undefined> = {
+    source: draft.source,
+    volume: draft.volume,
+    issue: draft.issue,
+    pages: draft.pages,
+    publisher: draft.publisher,
+    issn: draft.issn,
+    isbn: draft.isbn,
+  };
+  const visibleField = (k: FieldKey) => TYPE_FIELDS[draft.itemType].includes(k) || Boolean(fieldValues[k]?.trim());
 
   function addTag(raw: string) {
     const parts = raw.split(/[;,\n]+/).map((s) => s.trim().replace(/^#/, '')).filter(Boolean);
@@ -592,7 +636,7 @@ export function ItemDetail({
                 <option key={t} value={t}>{itemTypeLabel(t)}</option>
               ))}
             </select>
-          <div className="d-pane" role="tabpanel" id="dpane-metadados" aria-labelledby="dtab-metadados">
+          <div className="d-pane">
             <div className="form-grid">
               <div className="span2 tf-row">
                 <TagField
@@ -620,53 +664,57 @@ export function ItemDetail({
                 <span>DOI</span>
                 <input className="input mono" value={draft.doi ?? ''} title={draft.doi ?? ''} onChange={(e) => patch({ doi: e.target.value })} />
               </label>
-              <label className="span2">
-                <span>Periódico / fonte</span>
-                <input className="input" value={draft.source ?? ''} title={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
-              </label>
-              <label>
-                <span>Volume</span>
-                <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
-              </label>
-              <label>
-                <span>Número</span>
-                <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
-              </label>
-              <label>
-                <span>Páginas</span>
-                <input className="input" value={draft.pages ?? ''} onChange={(e) => patch({ pages: e.target.value })} />
-              </label>
+              {visibleField('source') && (
+                <label className="span2">
+                  <span>{SOURCE_LABEL[draft.itemType]}</span>
+                  <input className="input" value={draft.source ?? ''} title={draft.source ?? ''} onChange={(e) => patch({ source: e.target.value })} />
+                </label>
+              )}
+              {visibleField('volume') && (
+                <label>
+                  <span>Volume</span>
+                  <input className="input" value={draft.volume ?? ''} onChange={(e) => patch({ volume: e.target.value })} />
+                </label>
+              )}
+              {visibleField('issue') && (
+                <label>
+                  <span>Número</span>
+                  <input className="input" value={draft.issue ?? ''} onChange={(e) => patch({ issue: e.target.value })} />
+                </label>
+              )}
+              {visibleField('pages') && (
+                <label>
+                  <span>Páginas</span>
+                  <input className="input" value={draft.pages ?? ''} onChange={(e) => patch({ pages: e.target.value })} />
+                </label>
+              )}
               <label>
                 <span>Idioma</span>
                 <input className="input" value={draft.language ?? ''} onChange={(e) => patch({ language: e.target.value })} />
               </label>
+              {visibleField('publisher') && (
+                <label>
+                  <span>{publisherLabel(draft.itemType)}</span>
+                  <input className="input" value={draft.publisher ?? ''} title={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
+                </label>
+              )}
+              {visibleField('issn') && (
+                <label>
+                  <span>ISSN</span>
+                  <input className="input" value={draft.issn ?? ''} onChange={(e) => patch({ issn: e.target.value })} />
+                </label>
+              )}
+              {visibleField('isbn') && (
+                <label>
+                  <span>ISBN</span>
+                  <input className="input" value={draft.isbn ?? ''} onChange={(e) => patch({ isbn: e.target.value })} />
+                </label>
+              )}
               <label className="span2">
                 <span>URL</span>
                 <input className="input" value={draft.url ?? ''} title={draft.url ?? ''} onChange={(e) => patch({ url: e.target.value })} />
               </label>
-              <label>
-                <span>Editora</span>
-                <input className="input" value={draft.publisher ?? ''} title={draft.publisher ?? ''} onChange={(e) => patch({ publisher: e.target.value })} />
-              </label>
-              <label>
-                <span>ISSN</span>
-                <input className="input" value={draft.issn ?? ''} onChange={(e) => patch({ issn: e.target.value })} />
-              </label>
-              <label>
-                <span>ISBN</span>
-                <input className="input" value={draft.isbn ?? ''} onChange={(e) => patch({ isbn: e.target.value })} />
-              </label>
-              <label className="span2">
-                <span>
-                  Resumo {draft.abstractSource && <em>{sourceLabel(draft.abstractSource)}</em>}
-                </span>
-                <textarea
-                  className="input textarea"
-                  rows={5}
-                  value={draft.abstract ?? ''}
-                  onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
-                />
-              </label>
+              <div className="divider-label">Classificação e pastas</div>
               <div className="span2 tf-row">
                 <TagField
                   field="kw"
@@ -783,132 +831,41 @@ export function ItemDetail({
           </div>
           </details>
         )}
-        {(
-          <div className="d-pane" role="tabpanel" id="dpane-ficha" aria-labelledby="dtab-ficha">
 
-
-            <details className="d-fold" open={tags.length > 0}>
-              <summary><Icon name="tag" size={14} /> Tags</summary>
-              <div className="d-fold-body">
-              <div className="tag-edit">
-                <div className="tag-chips">
-                  {tags.map((t) => (
-                    <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
-                      {t}
-                      <button
-                        type="button"
-                        aria-label={`Remover tag ${t}`}
-                        onClick={() => {
-                          setTagsText(keywordsToText(tags.filter((x) => x !== t)));
-                          touch();
-                        }}
-                      >
-                        <Icon name="x" size={10} />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    className="tag-input"
-                    placeholder="+ tag"
-                    aria-label="Adicionar tag"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
-                        e.preventDefault();
-                        addTag((e.target as HTMLInputElement).value);
-                        (e.target as HTMLInputElement).value = '';
-                      }
-                    }}
-                    onBlur={(e) => {
-                      if (e.target.value.trim()) {
-                        addTag(e.target.value);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-
-              </div>
-            </details>
+        <details className="d-fold d-abstract" open={Boolean(draft.abstract?.trim())}>
+          <summary>
+            <Icon name="quote" size={14} /> Resumo
+            {draft.abstractSource && <em className="src-tag">{sourceLabel(draft.abstractSource)}</em>}
+          </summary>
+          <div className="d-pane">
+            <textarea
+              className="input textarea"
+              rows={6}
+              value={draft.abstract ?? ''}
+              placeholder="Resumo do trabalho…"
+              aria-label="Resumo"
+              onChange={(e) => patch({ abstract: e.target.value, abstractSource: 'manual' })}
+            />
           </div>
-        )}
+        </details>
 
-        {(
-          <div className="d-pane" role="tabpanel" id="dpane-notas" aria-labelledby="dtab-notas">
-
-            <details className="d-fold" open={Boolean(draft.notes?.trim())}>
-              <summary><Icon name="paste" size={14} /> Notas</summary>
-              <textarea
-                className="input textarea"
-                rows={4}
-                value={draft.notes ?? ''}
-                onChange={(e) => patch({ notes: e.target.value })}
-                aria-label="Notas"
-              />
-            </details>
-          </div>
-        )}
-
-        {(references.length > 0 || draft.attachments.length > 0) && (
-          <details className="d-fold" open={references.length === 0 ? draft.attachments.length > 0 : !enriched}>
-            <summary><Icon name="doclist" size={14} /> Referências <em className="count">{references.length}</em></summary>
-            <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
-              {onExtractRefs && draft.attachments.length > 0 && (
-                <div className="ref-tools">
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => void handleExtractRefs()}
-                    disabled={busy || saving}
-                    title="Ler a lista de referências do PDF anexado"
-                  >
-                    <Icon name="doclist" size={14} /> Ler referências do PDF
-                  </button>
-                </div>
+        <details className="d-fold d-attachments" open>
+          <summary><Icon name="file" size={14} /> Anexos <em className="count">{draft.attachments.length}</em></summary>
+          <div className="d-pane">
+            <div className="att-tools">
+              {draft.attachments.length === 0 && onFindPdf && (
+                <button type="button" className="btn sm" onClick={() => onFindPdf(item)} title="Procurar uma cópia aberta do artigo">
+                  <Icon name="search" size={13} /> Buscar PDF
+                </button>
               )}
-              {references.length ? (
-                <RefList
-                  refs={references}
-                  pages={draft.refPages}
-                  onChange={(refs, pages) => patch({ references: refs, refPages: pages })}
-                  onLocate={(i) => {
-                    const att = draft.attachments.find((a) => a.fileId) ?? draft.attachments[0];
-                    if (att) onOpenAttachment(item, att, draft.refPages?.[i] || undefined, references[i]);
-                  }}
-                />
-              ) : (
-                <p className="hint">
-                  {draft.attachments.length > 0
-                    ? 'Nenhuma referência lida ainda. Use o botão acima para ler a lista do PDF ou selecione o texto das referências no leitor.'
-                    : 'Nenhuma referência cadastrada.'}
-                </p>
-              )}
-            </div>
-          </details>
-        )}
-
-        {draft.attachments.length === 0 && (
-          <div className="pdf-find">
-            {onFindPdf && (
-              <button type="button" className="pill" onClick={() => onFindPdf(item)} title="Procurar uma cópia aberta do artigo">
-                <Icon name="search" size={13} /> Buscar PDF
+              <button type="button" className="btn sm" onClick={onOpenAddPdf} title="Anexar um PDF do computador">
+                <Icon name="plus" size={13} /> Anexar PDF
               </button>
-            )}
-            <button type="button" className="pill" onClick={onOpenAddPdf} title="Anexar um PDF do computador">
-              <Icon name="plus" size={13} /> Anexar
-            </button>
-          </div>
-        )}
-
-        {draft.attachments.length > 0 && (
-          <details className="d-fold" open>
-            <summary><Icon name="file" size={14} /> PDFs{draft.attachments.length > 0 ? ` (${draft.attachments.length})` : ''}</summary>
-          <div className="d-pane" role="tabpanel" id="dpane-anexos" aria-labelledby="dtab-anexos">
+            </div>
             {draft.attachments.length === 0 ? (
-              <div className="att-empty">
-                <span>Nenhum PDF anexado.</span>
-                <button type="button" className="btn sm" onClick={onOpenAddPdf}>Enviar PDF</button>
-              </div>
+              <p className="hint">
+                Nenhum PDF anexado. Use “Buscar PDF” para localizar uma cópia aberta ou “Anexar PDF” para enviar um arquivo do computador.
+              </p>
             ) : (
               <div className="att-list">
                 {draft.attachments.map((a) => {
@@ -948,7 +905,101 @@ export function ItemDetail({
                 })}
               </div>
             )}
-                      </div>
+          </div>
+        </details>
+
+        <details className="d-fold" open={Boolean(draft.notes?.trim())}>
+          <summary><Icon name="paste" size={14} /> Notas</summary>
+          <div className="d-pane">
+            <textarea
+              className="input textarea"
+              rows={4}
+              value={draft.notes ?? ''}
+              placeholder="Notas livres sobre este item…"
+              onChange={(e) => patch({ notes: e.target.value })}
+              aria-label="Notas"
+            />
+          </div>
+        </details>
+
+        <details className="d-fold" open={tags.length > 0}>
+          <summary><Icon name="tag" size={14} /> Tags <em className="count">{tags.length}</em></summary>
+          <div className="d-pane">
+              <div className="tag-edit">
+                <div className="tag-chips">
+                  {tags.map((t) => (
+                    <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
+                      {t}
+                      <button
+                        type="button"
+                        aria-label={`Remover tag ${t}`}
+                        onClick={() => {
+                          setTagsText(keywordsToText(tags.filter((x) => x !== t)));
+                          touch();
+                        }}
+                      >
+                        <Icon name="x" size={10} />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    className="tag-input"
+                    placeholder="+ tag"
+                    aria-label="Adicionar tag"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                        e.preventDefault();
+                        addTag((e.target as HTMLInputElement).value);
+                        (e.target as HTMLInputElement).value = '';
+                      }
+                    }}
+                    onBlur={(e) => {
+                      if (e.target.value.trim()) {
+                        addTag(e.target.value);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+          </div>
+        </details>
+
+        {(references.length > 0 || draft.attachments.length > 0) && (
+          <details className="d-fold" open={references.length === 0 ? draft.attachments.length > 0 : !enriched}>
+            <summary><Icon name="doclist" size={14} /> Referências <em className="count">{references.length}</em></summary>
+            <div className="d-pane">
+              {onExtractRefs && draft.attachments.length > 0 && (
+                <div className="ref-tools">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void handleExtractRefs()}
+                    disabled={busy || saving}
+                    title="Ler a lista de referências do PDF anexado"
+                  >
+                    <Icon name="doclist" size={14} /> Ler referências do PDF
+                  </button>
+                </div>
+              )}
+              {references.length ? (
+                <RefList
+                  refs={references}
+                  pages={draft.refPages}
+                  onChange={(refs, pages) => patch({ references: refs, refPages: pages })}
+                  onLocate={(i) => {
+                    const att = draft.attachments.find((a) => a.fileId) ?? draft.attachments[0];
+                    if (att) onOpenAttachment(item, att, draft.refPages?.[i] || undefined, references[i]);
+                  }}
+                />
+              ) : (
+                <p className="hint">
+                  {draft.attachments.length > 0
+                    ? 'Nenhuma referência lida ainda. Use o botão acima para ler a lista do PDF ou selecione o texto das referências no leitor.'
+                    : 'Nenhuma referência cadastrada.'}
+                </p>
+              )}
+            </div>
           </details>
         )}
 

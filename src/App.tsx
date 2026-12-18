@@ -1,5 +1,5 @@
 import { mergeParsed, registryMatches } from './lib/pdfparse';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
@@ -46,6 +46,7 @@ import {
   canonicalPdfName,
   extractDoisFromText,
   formatAuthorsShort,
+  formatBytes,
   formatDoiUrl,
   normalizeDoi,
   normalizeTitle,
@@ -126,6 +127,7 @@ export default function App() {
     else { setSort(k); setSortDir('asc'); }
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [bulkPanel, setBulkPanel] = useState<'tag' | 'folder' | null>(null);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
@@ -1304,6 +1306,15 @@ export default function App() {
     setTagFilter(null);
   }, []);
 
+  const toggleExpanded = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -2012,41 +2023,89 @@ export default function App() {
               const rs = it.readingStatus ?? 'toRead';
               const annCount = it.annotations?.length ?? 0;
               const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
+              const note = (it.notes ?? '').trim();
+              const childCount = it.attachments.length + (note ? 1 : 0);
+              const expanded = expandedIds.has(it.id);
               return (
-                <div
-                  key={it.id}
-                  role="row"
-                  tabIndex={0}
-                  aria-selected={selected}
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData('text/kalim-item', it.id)}
-                  className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '')}
-                  onClick={() => setSelectedId(it.id)}
-                  onDoubleClick={() => pdf && openAttachment(it, pdf)}
-                  onContextMenu={(e) => { e.preventDefault(); setSelectedId(it.id); setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), item: it }); }}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter') { e.preventDefault(); if (pdf) openAttachment(it, pdf); else setSelectedId(it.id); }
-                    if (e.key === ' ') { e.preventDefault(); setSelectedId(it.id); }
-                  }}
-                >
-                  <span className="c-sel">
-                    <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
-                    <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
-                  </span>
-                  <span className="c-title" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
-                  <span className="c-author">{it.authors.length ? formatAuthorsShort(it.authors, 2) : ''}</span>
-                  <span className="c-year">{it.year ?? ''}</span>
-                  <span className="c-source" title={it.source}>{it.source ?? ''}</span>
-                  <span className="c-ind">
-                    {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
-                    {pdf && (
-                      <button type="button" className="pdf-pill" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
-                        <Icon name="file" size={14} />
-                      </button>
-                    )}
-                  </span>
-                </div>
+                <Fragment key={it.id}>
+                  <div
+                    role="row"
+                    tabIndex={0}
+                    aria-selected={selected}
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('text/kalim-item', it.id)}
+                    className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '') + (expanded ? ' expanded' : '')}
+                    onClick={() => setSelectedId(it.id)}
+                    onDoubleClick={() => pdf && openAttachment(it, pdf)}
+                    onContextMenu={(e) => { e.preventDefault(); setSelectedId(it.id); setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), item: it }); }}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter') { e.preventDefault(); if (pdf) openAttachment(it, pdf); else setSelectedId(it.id); }
+                      if (e.key === ' ') { e.preventDefault(); setSelectedId(it.id); }
+                    }}
+                  >
+                    <span className="c-sel">
+                      <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
+                      <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
+                    </span>
+                    <span className="c-title" title={it.title}>
+                      {childCount > 0 ? (
+                        <button
+                          type="button"
+                          className={'row-expand' + (expanded ? ' open' : '')}
+                          aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
+                          aria-expanded={expanded}
+                          onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
+                        >
+                          <Icon name="chevron" size={11} />
+                        </button>
+                      ) : (
+                        <span className="row-expand" aria-hidden="true" />
+                      )}
+                      <span className="c-title-text">{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
+                    </span>
+                    <span className="c-author">{it.authors.length ? formatAuthorsShort(it.authors, 2) : ''}</span>
+                    <span className="c-year">{it.year ?? ''}</span>
+                    <span className="c-source" title={it.source}>{it.source ?? ''}</span>
+                    <span className="c-ind">
+                      {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
+                      {pdf && (
+                        <button type="button" className="pdf-pill" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
+                          <Icon name="file" size={14} />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  {expanded && childCount > 0 && (
+                    <div className="item-children" role="group" aria-label={`Anexos e notas de ${it.title || 'item'}`}>
+                      {it.attachments.map((a) => (
+                        <button
+                          type="button"
+                          key={a.id}
+                          className="child-row"
+                          onClick={(e) => { e.stopPropagation(); openAttachment(it, a); }}
+                          title={`Abrir ${a.name}`}
+                        >
+                          <Icon name="file" size={13} />
+                          <span className="child-name">{a.name}</span>
+                          <span className="child-meta">{a.size ? formatBytes(a.size) : ''}</span>
+                        </button>
+                      ))}
+                      {note && (
+                        <button
+                          type="button"
+                          className="child-row"
+                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                          title="Ver notas no painel do item"
+                        >
+                          <Icon name="paste" size={13} />
+                          <span className="child-name">{note.replace(/\s+/g, ' ').slice(0, 110)}</span>
+                          <span className="child-meta">Nota</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </Fragment>
               );
             })}
           </div>

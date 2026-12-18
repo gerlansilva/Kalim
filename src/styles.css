@@ -4169,3 +4169,26 @@ select.d-type { font-size: 13px; }
 @media (max-width: 760px) {
   .tbl-head { display: none; }
 }
+
+/* Botões “+” nos títulos das seções (estilo Zotero) e Pastas como seção própria */
+.d-fold > summary.has-add::after { margin-left: 2px; }
+.d-fold > summary .fold-add {
+  margin-left: auto;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.d-fold > summary .fold-add:hover { background: #e8eaed; color: var(--ink); }
+.d-fold > summary .fold-add:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tagfield.no-label { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.tagfield.no-label .tagfield-chips { padding: 0 2px; }

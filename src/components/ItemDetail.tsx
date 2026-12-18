@@ -119,6 +119,8 @@ interface TagFieldProps {
   splitPattern?: RegExp;
   /** Sugestões exibidas no datalist (ex.: pastas existentes). */
   suggestions?: string[];
+  /** Dentro de uma seção que já tem título (ex.: Pastas), não repete o rótulo. */
+  hideLabel?: boolean;
 }
 
 function RefList({
@@ -187,6 +189,7 @@ function TagField({
   editable = true,
   splitPattern = /[;\n]+/,
   suggestions,
+  hideLabel = false,
 }: TagFieldProps) {
   const [text, setText] = useState('');
   const listId = useId();
@@ -197,8 +200,8 @@ function TagField({
   };
   const commaSplits = splitPattern.source.includes(',');
   return (
-    <div className="tagfield">
-      <span className="tagfield-label" title={label}>{label}</span>
+    <div className={'tagfield' + (hideLabel ? ' no-label' : '')}>
+      {!hideLabel && <span className="tagfield-label" title={label}>{label}</span>}
       <div className="tagfield-chips">
         {values.map((v) => {
           const on = isFilterActive?.(field, v);
@@ -315,6 +318,10 @@ export function ItemDetail({
   const queueRef = useRef(false);
   const resetRef = useRef(resetToken);
   const copyMenuRef = useRef<HTMLDetailsElement>(null);
+  const abstractFoldRef = useRef<HTMLDetailsElement>(null);
+  const notesFoldRef = useRef<HTMLDetailsElement>(null);
+  const foldersFoldRef = useRef<HTMLDetailsElement>(null);
+  const tagsFoldRef = useRef<HTMLDetailsElement>(null);
   const latestRef = useRef({ draft, authorsText, kwText, tagsText });
   latestRef.current = { draft, authorsText, kwText, tagsText };
   const onSaveRef = useRef(onSave);
@@ -426,6 +433,14 @@ export function ItemDetail({
     );
   }
 
+  /** Abre a seção e foca o primeiro campo editável (usado pelos botões “+” dos títulos). */
+  function quickAdd(ref: { current: HTMLDetailsElement | null }, selector = 'textarea, input') {
+    const el = ref.current;
+    if (!el) return;
+    el.open = true;
+    window.setTimeout(() => el.querySelector<HTMLElement>(selector)?.focus(), 30);
+  }
+
   function touch() {
     dirtyRef.current = true;
     setDirty(true);
@@ -484,6 +499,8 @@ export function ItemDetail({
   const year = draft.year;
   const references = draft.references ?? [];
   const displayTitle = draft.title || 'Sem título';
+  const notesCount = (draft.notes ?? '').trim() ? 1 : 0;
+  const collectionsCount = draft.collections?.length ?? 0;
   const fieldValues: Record<FieldKey, string | undefined> = {
     source: draft.source,
     volume: draft.volume,
@@ -714,7 +731,7 @@ export function ItemDetail({
                 <span>URL</span>
                 <input className="input" value={draft.url ?? ''} title={draft.url ?? ''} onChange={(e) => patch({ url: e.target.value })} />
               </label>
-              <div className="divider-label">Classificação e pastas</div>
+              <div className="divider-label">Classificação</div>
               <div className="span2 tf-row">
                 <TagField
                   field="kw"
@@ -724,15 +741,6 @@ export function ItemDetail({
                   onToggleFilter={onToggleFilter}
                   isFilterActive={isFilterActive}
                   splitPattern={/[;,\n]+/}
-                />
-              </div>
-              <div className="span2 tf-row">
-                <TagField
-                  field="pasta"
-                  label="Pastas"
-                  values={draft.collections ?? []}
-                  onChange={(v) => patch({ collections: v })}
-                  suggestions={folders}
                 />
               </div>
               {(draft.institutions?.length ?? 0) > 0 && (
@@ -832,10 +840,19 @@ export function ItemDetail({
           </details>
         )}
 
-        <details className="d-fold d-abstract" open={Boolean(draft.abstract?.trim())}>
-          <summary>
+        <details className="d-fold d-abstract" ref={abstractFoldRef} open={Boolean(draft.abstract?.trim())}>
+          <summary className="has-add">
             <Icon name="quote" size={14} /> Resumo
             {draft.abstractSource && <em className="src-tag">{sourceLabel(draft.abstractSource)}</em>}
+            <button
+              type="button"
+              className="fold-add"
+              title="Editar resumo"
+              aria-label="Editar resumo"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); quickAdd(abstractFoldRef); }}
+            >
+              <Icon name="plus" size={13} />
+            </button>
           </summary>
           <div className="d-pane">
             <textarea
@@ -850,7 +867,18 @@ export function ItemDetail({
         </details>
 
         <details className="d-fold d-attachments" open>
-          <summary><Icon name="file" size={14} /> Anexos <em className="count">{draft.attachments.length}</em></summary>
+          <summary className="has-add">
+            <Icon name="file" size={14} /> Anexos <em className="count">{draft.attachments.length}</em>
+            <button
+              type="button"
+              className="fold-add"
+              title="Anexar PDF"
+              aria-label="Anexar PDF"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onOpenAddPdf(); }}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </summary>
           <div className="d-pane">
             <div className="att-tools">
               {draft.attachments.length === 0 && onFindPdf && (
@@ -908,8 +936,19 @@ export function ItemDetail({
           </div>
         </details>
 
-        <details className="d-fold" open={Boolean(draft.notes?.trim())}>
-          <summary><Icon name="paste" size={14} /> Notas</summary>
+        <details className="d-fold" ref={notesFoldRef} open={Boolean(draft.notes?.trim())}>
+          <summary className="has-add">
+            <Icon name="paste" size={14} /> Notas <em className="count">{notesCount}</em>
+            <button
+              type="button"
+              className="fold-add"
+              title="Adicionar nota"
+              aria-label="Adicionar nota"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); quickAdd(notesFoldRef); }}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </summary>
           <div className="d-pane">
             <textarea
               className="input textarea"
@@ -922,8 +961,44 @@ export function ItemDetail({
           </div>
         </details>
 
-        <details className="d-fold" open={tags.length > 0}>
-          <summary><Icon name="tag" size={14} /> Tags <em className="count">{tags.length}</em></summary>
+        <details className="d-fold" ref={foldersFoldRef}>
+          <summary className="has-add">
+            <Icon name="folder" size={14} /> Pastas <em className="count">{collectionsCount}</em>
+            <button
+              type="button"
+              className="fold-add"
+              title="Adicionar à pasta"
+              aria-label="Adicionar à pasta"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); quickAdd(foldersFoldRef, '.tagfield-input'); }}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </summary>
+          <div className="d-pane">
+            <TagField
+              field="pasta"
+              label="Pastas"
+              hideLabel
+              values={draft.collections ?? []}
+              onChange={(v) => patch({ collections: v })}
+              suggestions={folders}
+            />
+          </div>
+        </details>
+
+        <details className="d-fold" ref={tagsFoldRef} open={tags.length > 0}>
+          <summary className="has-add">
+            <Icon name="tag" size={14} /> Tags <em className="count">{tags.length}</em>
+            <button
+              type="button"
+              className="fold-add"
+              title="Adicionar tag"
+              aria-label="Adicionar tag"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); quickAdd(tagsFoldRef, '.tag-input'); }}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </summary>
           <div className="d-pane">
               <div className="tag-edit">
                 <div className="tag-chips">

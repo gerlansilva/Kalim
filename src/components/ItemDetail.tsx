@@ -303,6 +303,14 @@ export function ItemDetail({
     setShowAllRefs(false);
   }, [item?.id, item?.modified, resetToken]);
 
+  /* Salva sozinho, pouco depois da última alteração (sem botão Salvar). */
+  const saveRef = useRef<() => Promise<boolean>>(async () => false);
+  useEffect(() => {
+    if (!dirty) return;
+    const t = window.setTimeout(() => void saveRef.current(), 900);
+    return () => window.clearTimeout(t);
+  }, [dirty, draft, authorsText, kwText, tagsText]);
+
   if (!item || !draft) {
     return (
       <aside className="detail empty-detail">
@@ -335,11 +343,14 @@ export function ItemDetail({
   async function handleSave(): Promise<boolean> {
     if (saving) return false;
     setSaving(true);
+    const snap = draftRef.current;
     const ok = await onSave(buildFinal());
     setSaving(false);
-    if (ok) setDirty(false);
+    if (ok && draftRef.current === snap) setDirty(false);
     return ok;
   }
+
+  saveRef.current = handleSave;
 
   async function handleEnrich() {
     if (enriching || busy) return;
@@ -382,12 +393,12 @@ export function ItemDetail({
   const year = draft.year;
   const perYear =
     typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
-  const show = (name: string, v: unknown) => Boolean(v) || revealed.includes(name);
+  const show = (_name: string, _v: unknown) => true;
   const FIELD_ICONS: Array<[string, unknown]> = [
     ['Ano', draft.year], ['DOI', draft.doi], ['Periódico / fonte', draft.source], ['Volume', draft.volume], ['Número', draft.issue],
     ['Páginas', draft.pages], ['Idioma', draft.language], ['URL', draft.url], ['Editora', draft.publisher], ['ISSN / ISBN', draft.issn || draft.isbn], ['Resumo', draft.abstract],
   ];
-  const missingFields = FIELD_ICONS.filter(([n, v]) => !show(n, v)).map(([n]) => n);
+  void FIELD_ICONS;
   const references = draft.references ?? [];
   const refsShown = showAllRefs ? references : references.slice(0, 25);
   const displayTitle = draft.title || 'Sem título';
@@ -649,15 +660,6 @@ export function ItemDetail({
                   />
                 </div>
               )}
-              {missingFields.length > 0 && (
-                <div className="span2 add-fields">
-                  {missingFields.map((n) => (
-                    <button type="button" key={n} className="add-field" onClick={() => setRevealed((r) => [...r, n])}>
-                      <Icon name="plus" size={11} /> {n}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
           </details>
@@ -906,19 +908,7 @@ export function ItemDetail({
       </div>
 
       <div className="d-foot">
-        {dirty ? (
-          <div className="save-bar">
-            <span><i className="dot ochre" /> Alterações não salvas</span>
-            <div>
-              <button type="button" className="btn sm" onClick={discard} disabled={saving}>Descartar</button>
-              <button type="button" className="btn primary sm" onClick={handleSave} disabled={saving}>
-                {saving ? 'Salvando…' : 'Salvar'}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <span className="saved-note">Salvo às {savedTime(item.modified) || '—'}</span>
-        )}
+        <span className="saved-note">{dirty || saving ? 'Salvando…' : `Salvo às ${savedTime(item.modified) || '—'}`}</span>
       </div>
     </aside>
   );

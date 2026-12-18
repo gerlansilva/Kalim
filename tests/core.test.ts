@@ -14,6 +14,7 @@ import { abntCitation, citationKeyFor } from '../src/lib/citations';
 import { facetCounts, matchesFacets, matchesQuery, parseQuery, type FacetKey } from '../src/lib/search';
 import { flattenOutline, searchPages } from '../src/lib/pdfnav';
 import { extractReferencesFromText, hasReferencesHeading } from '../src/lib/pdfrefs';
+import { referenceCardAuthors, referenceCardFields, referenceCardSearchText, referenceCardText } from '../src/lib/refcard';
 import {
   abstractFromInvertedIndex,
   canonicalPdfName,
@@ -1123,4 +1124,93 @@ describe('referências extraídas do PDF', () => {
     expect(hasReferencesHeading('Texto da página com a palavra references no meio da frase')).toBe(false);
   });
 });
+describe('ficha de referência do artigo', () => {
+  it('monta os campos bibliográficos preenchidos, com DOI como link e chave de citação', () => {
+    const item = baseItem({
+      authors: [
+        { name: 'Gerlan Silva', family: 'Silva', given: 'Gerlan' },
+        { name: 'Maria Souza', family: 'Souza', given: 'Maria' },
+      ],
+      issn: '1234-5678',
+    });
+    expect(referenceCardAuthors(item)).toBe('Silva, Gerlan; Souza, Maria');
+    const fields = referenceCardFields(item);
+    expect(fields.map((f) => f.label)).toEqual([
+      'Tipo',
+      'Periódico',
+      'Ano',
+      'Volume',
+      'Número',
+      'Páginas',
+      'ISSN',
+      'DOI',
+      'Chave de citação',
+    ]);
+    expect(fields.find((f) => f.label === 'DOI')).toEqual({
+      label: 'DOI',
+      value: '10.1177/1094428114562629',
+      href: 'https://doi.org/10.1177/1094428114562629',
+    });
+    expect(fields.find((f) => f.label === 'Chave de citação')?.value).toBe(citationKeyFor(item));
+    // URL igual ao DOI não é repetida; autores ausentes não viram campo vazio.
+    expect(fields.some((f) => f.label === 'URL')).toBe(false);
+    expect(referenceCardAuthors(baseItem({ authors: [] }))).toBe('');
+  });
 
+  it('não inventa campos para itens incompletos e usa o rótulo de fonte conforme o tipo', () => {
+    const book = baseItem({
+      itemType: 'book',
+      title: 'Livro de teste',
+      authors: [],
+      year: 2020,
+      source: undefined,
+      volume: undefined,
+      issue: undefined,
+      pages: undefined,
+      publisher: 'Editora Exemplo',
+      doi: undefined,
+      url: undefined,
+      openAccess: null,
+      issn: undefined,
+      isbn: '978-85-0000-000-0',
+      attachments: [],
+    });
+    const fields = referenceCardFields(book);
+    expect(fields.map((f) => f.label)).toEqual(['Tipo', 'Ano', 'Editora', 'ISBN', 'Chave de citação']);
+    expect(fields[0].value).toBe('Livro');
+    expect(fields.find((f) => f.label === 'ISBN')?.value).toBe('978-85-0000-000-0');
+    expect(fields.some((f) => !f.value || /undefined|null|NaN/.test(f.value))).toBe(false);
+  });
+
+  it('gera o texto completo da ficha com citação ABNT e referências extraídas numeradas', () => {
+    const item = baseItem({
+      pdfReferences: ['Zupic, I.; Čater, T. Bibliometric methods. 2015.', 'Aria, M. bibliometrix. 2017.'],
+      pdfRefsExtractedAt: '2026-12-18T12:00:00.000Z',
+    });
+    const text = referenceCardText(item);
+    expect(text).toContain('FICHA DE REFERÊNCIA');
+    expect(text).toContain('Autores: Zupic, Ivan; Čater, Tomaž');
+    expect(text).toContain('Título: Bibliometric methods in management and organization');
+    expect(text).toContain('Periódico: Organizational Research Methods');
+    expect(text).toContain('DOI: 10.1177/1094428114562629');
+    expect(text).toContain('Citação ABNT:\n' + abntCitation(item));
+    expect(text).toContain('Referências extraídas do PDF (2):\n1. Zupic, I.; Čater, T. Bibliometric methods. 2015.\n2. Aria, M. bibliometrix. 2017.');
+    // Uma única ocorrência da chave (não duplica campo e rodapé).
+    expect(text.match(/Chave de citação:/g)).toHaveLength(1);
+
+    const empty = referenceCardText(baseItem({ pdfReferences: [] }));
+    expect(empty).toContain('Referências extraídas do PDF: nenhuma.');
+    expect(empty).not.toContain('(0):');
+  });
+
+  it('texto de busca inclui autores, campos e citação, mas não as referências do PDF', () => {
+    const item = baseItem({
+      pdfReferences: ['Zupic, I.; Čater, T. Bibliometric methods. 2015.'],
+    });
+    const text = referenceCardSearchText(item);
+    expect(text).toContain('Zupic, Ivan');
+    expect(text).toContain('Organizational Research Methods');
+    expect(text).toContain(abntCitation(item));
+    expect(text).not.toContain('Zupic, I.; Čater, T. Bibliometric methods.');
+  });
+});

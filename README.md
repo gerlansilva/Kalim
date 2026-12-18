@@ -24,10 +24,11 @@ Aplicação web estática (React + Vite), sem backend: toda a comunicação com 
 - **Seleção múltipla e citações rápidas:** caixas de seleção em cada linha abrem a barra flutuante de ações em lote (exportar selecionados, adicionar tag, mover para pasta, marcar lidos/a ler, excluir). No painel do item há **Copiar citação** (ABNT, BibTeX, chave ou DOI), **Corrigir maiúsculas** em títulos em caixa alta e navegação Anterior/Próximo. Atalhos: `/` busca, `A` adicionar, `F` filtros, `E` exportar, `Esc` limpar seleção, `Alt+←/→` item anterior/próximo.
 - **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). A aba lateral tem **Ficha** (ano, autor, periódico, IES, país, citações, referências, acesso e DOI), **Marcações**, **Sumário** (outline embutido no PDF) e **Buscar** (busca textual em todas as páginas, ignorando acentos e maiúsculas, com contagem, trechos destacados e navegação entre resultados). As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
 - **Matriz de síntese por tags:** cada marcação pode receber uma **tag de coluna** (ex.: método, achados, lacuna). Tags iguais se somam na mesma coluna em todos os PDFs lidos; a matriz cruza artigos (linhas) × tags (colunas), abre o PDF na página do trecho clicado e exporta em CSV/Markdown. Acesse pela aba **Síntese** no painel central, pela barra lateral (**Síntese → Matriz de trechos**) ou pelo menu ⋯.
-- **Referências extraídas dos PDFs:** ao anexar um PDF (ou pelo botão **Extrair referências** na aba Bibliometria do artigo), o app lê o texto do PDF com pdf.js, localiza a seção “Referências”/“References”/“Bibliography” (do fim para o começo, até 120 páginas) e separa as entradas bibliográficas no estilo numerado (`[1]`, `1.`, `1)`) ou autor-data, juntando linhas quebradas e descartando rodapés e números de página. O resultado fica em `item.pdfReferences` (`pdfRefsExtractedAt` registra a data) e aparece:
-  - na aba **Referências** do painel central e em **Síntese → Referências**, com todas as referências de todos os artigos, busca textual sem acento/caixa, contagem por artigo, botão **Copiar todas**, **Reextrair** e extração em lote dos PDFs ainda não processados;
-  - no card **Referências extraídas do PDF** da aba **Bibliometria** do artigo.
-  Essas referências são independentes das referências citadas obtidas via Crossref/OpenAlex (`item.references`), que não são alteradas. PDFs escaneados sem camada de texto não podem ser lidos.
+- **Fichas de referência e referências extraídas dos PDFs:** a aba **Referências** do painel central (e **Síntese → Referências** na barra lateral) mostra uma **ficha de referência para cada artigo da biblioteca**, com autores por extenso, título, tipo, periódico/evento/editora, ano, volume, número, páginas, ISSN/ISBN, DOI e URL (links clicáveis), chave de citação, **citação ABNT** pronta e botões **Copiar ficha** e **Copiar citação**.
+  - Ao anexar um PDF (ou pelo botão **Extrair referências** na ficha, no card **Referências extraídas do PDF** da aba Bibliometria ou em **Reextrair**), o app lê o texto do PDF com pdf.js, localiza a seção “Referências”/“References”/“Bibliography” (do fim para o começo, até 120 páginas) e separa as entradas bibliográficas no estilo numerado (`[1]`, `1.`, `1)`) ou autor-data, juntando linhas quebradas e descartando rodapés e números de página.
+  - As referências extraídas ficam em `item.pdfReferences` (`pdfRefsExtractedAt` registra a data) e aparecem em cada ficha; a aba tem busca que filtra tanto pelos dados da ficha quanto pelo texto das referências (sem acento/caixa), contagem por artigo, **Copiar referências**, **Reextrair** e extração em lote dos PDFs ainda não processados.
+  - Essas referências são independentes das referências citadas obtidas via Crossref/OpenAlex (`item.references`), que não são alteradas. Artigos sem PDF continuam com sua ficha; PDFs escaneados sem camada de texto não podem ser lidos.
+
 - **Modo local (demonstração):** sem conectar o GitHub, a biblioteca fica no `localStorage` e os PDFs no IndexedDB (`litspace-drive-demo-files`). “Restaurar exemplos” limpa ambos.
 
 ## Conectar o GitHub
@@ -84,6 +85,7 @@ src/
     pdf.ts / pdfjs.ts     extração de texto/DOI e configuração do worker do pdf.js
     pdfnav.ts             busca textual entre páginas do PDF e sumário (outline)
     pdfrefs.ts            extração de referências bibliográficas do texto do PDF
+    refcard.ts            ficha de referência do artigo (campos, citação ABNT e texto para cópia)
     matrix.ts             matriz de síntese (artigos × tags de marcações) e exportação CSV/Markdown
     util.ts               normalização de DOI, autores, anos, países, HTML, nome canônico de PDF etc.
   components/
@@ -92,7 +94,7 @@ src/
     ItemDetail.tsx        edição, metadados enriquecidos, anexos, cópia de citações, exclusão
     PdfViewer.tsx         leitor de PDF com abas Ficha/Marcações/Sumário/Buscar
     MatrixView.tsx        matriz de síntese (colunas por tag, linhas por artigo)
-    ReferencesView.tsx    aba global de referências extraídas dos PDFs
+    ReferencesView.tsx    aba global de fichas de referência e referências extraídas dos PDFs
     Modals.tsx            excluir (item/anexo/lote), exportar (filtrados/selecionados/tudo), configurações, conflito
 tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento
 ```

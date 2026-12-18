@@ -2017,6 +2017,10 @@ export default function App() {
               items={library.items}
               busyLabel={busy}
               onOpenItem={openItemFromReferences}
+              onExtractItem={(itemId) => {
+                const target = libraryRef.current.items.find((it) => it.id === itemId);
+                if (target) void extractPdfRefsForItem(target);
+              }}
               onExtract={() => void extractAllPdfRefs()}
               onBack={() => setCenterTab('library')}
             />

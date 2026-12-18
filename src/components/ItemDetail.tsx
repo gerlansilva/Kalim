@@ -789,6 +789,21 @@ export function ItemDetail({
                   </button>
                 )}
               </div>
+              <div className="ref-card-cite pdf-refs-cite">
+                <div className="ref-card-cite-top">
+                  <span className="ref-card-cite-label">Ficha de referência do artigo · citação ABNT</span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void copyItem('abnt')}
+                    disabled={!abntCitation(draft).trim()}
+                    title="Copiar a citação ABNT deste artigo"
+                  >
+                    <Icon name="copy" size={12} /> Copiar citação
+                  </button>
+                </div>
+                <p>{abntCitation(draft) || 'Sem dados suficientes para montar a citação ABNT.'}</p>
+              </div>
               {pdfRefs.length ? (
                 <>
                   <ol className="ref-list numbered pdf-refs-list">

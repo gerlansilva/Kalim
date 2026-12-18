@@ -43,6 +43,7 @@ export function normalizeLibrary(lib: Library): Library {
       topics: Array.isArray(it.topics) ? it.topics : [],
       references: Array.isArray(it.references) ? it.references : [],
       referencedWorks: Array.isArray(it.referencedWorks) ? it.referencedWorks : [],
+      pdfReferences: Array.isArray(it.pdfReferences) ? it.pdfReferences : [],
       affiliations: Array.isArray(it.affiliations) ? it.affiliations : [],
       institutions: Array.isArray(it.institutions) ? it.institutions : [],
       countries: Array.isArray(it.countries) ? it.countries : [],
@@ -497,7 +498,8 @@ export class GitHubStorage implements StorageAdapter {
     headers.set('Authorization', `Bearer ${this.token}`);
     if (!headers.has('Accept')) headers.set('Accept', 'application/vnd.github+json');
     headers.set('X-GitHub-Api-Version', '2022-11-28');
-    const res = await fetch(url.startsWith('http') ? url : `${GH_API}${url}`, { ...init, headers });
+    // Sem cache HTTP: recarregar precisa enxergar o commit mais recente do library.json.
+    const res = await fetch(url.startsWith('http') ? url : `${GH_API}${url}`, { cache: 'no-store', ...init, headers });
     if (!res.ok && !(opts.allow || []).includes(res.status)) {
       throw new GitHubError(res.status, await githubErrorMessage(res));
     }

@@ -109,6 +109,10 @@ export interface Item {
   /** Referências citadas já formatadas (prontas para a coluna References). */
   references: string[];
   referencedWorks: string[];
+  /** Referências bibliográficas extraídas do texto dos PDFs anexados (seção Referências/References). */
+  pdfReferences?: string[];
+  /** Quando as referências do PDF foram extraídas pela última vez. */
+  pdfRefsExtractedAt?: string;
   referenceCount?: number | null;
 
   affiliations: string[];

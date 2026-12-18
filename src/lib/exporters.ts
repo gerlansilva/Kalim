@@ -261,6 +261,7 @@ export function toLitSpaceJson(items: Item[]): string {
       references: item.references ?? [],
       referenceCount: item.referenceCount ?? null,
       referencedWorks: item.referencedWorks ?? [],
+      pdfReferences: item.pdfReferences ?? [],
       affiliations: item.affiliations ?? [],
       institutions: item.institutions ?? [],
       countries: item.countries ?? [],

@@ -35,6 +35,16 @@ const READING_OPTIONS: Array<[ReadingStatus, string]> = [
   ['read', 'Lido'],
 ];
 
+type DetailTab = 'ficha' | 'fichamento' | 'bibliometria' | 'anexos' | 'metadados';
+
+const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
+  { id: 'ficha', label: 'Ficha' },
+  { id: 'fichamento', label: 'Fichamento' },
+  { id: 'bibliometria', label: 'Bibliometria' },
+  { id: 'anexos', label: 'Anexos' },
+  { id: 'metadados', label: 'Metadados' },
+];
+
 function authorsToText(authors: Item['authors']): string {
   return authors.map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.name)).join('\n');
 }
@@ -126,12 +136,26 @@ export function ItemDetail({
   const [enriching, setEnriching] = useState(false);
   const [showAllRefs, setShowAllRefs] = useState(false);
   const [folderInput, setFolderInput] = useState('');
+  const [tab, setTab] = useState<DetailTab>('ficha');
+  const scrollRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef<Item | null>(draft);
   draftRef.current = draft;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const resetRef = useRef(resetToken);
   const copyMenuRef = useRef<HTMLDetailsElement>(null);
+
+  // Em telas estreitas a página rola inteira: ao trocar de item ou aba, traz o topo do detalhe à vista.
+  function revealTop() {
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      scrollRef.current?.closest('.detail')?.querySelector('.detail-top')?.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  useEffect(() => {
+    setTab('ficha');
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [item?.id]);
 
   useEffect(() => {
     const externalReset = resetRef.current !== resetToken;
@@ -283,7 +307,7 @@ export function ItemDetail({
       <button type="button" className="d-back" onClick={onBack}>
         <Icon name="chevron" size={14} style={{ transform: 'rotate(90deg)' }} /> Biblioteca
       </button>
-      <div className="detail-scroll">
+      <div className="detail-top">
         <header className="d-head">
           <div className="d-kicker">
             <select
@@ -381,225 +405,265 @@ export function ItemDetail({
             )}
           </div>
 
-          <div className="metrics" role="group" aria-label="Métricas">
-            <div className="metric">
-              <b>{draft.citedByCount != null ? draft.citedByCount.toLocaleString('pt-BR') : '—'}</b>
-              <span>citações</span>
-            </div>
-            <div className="metric">
-              <b>{draft.referenceCount != null ? draft.referenceCount.toLocaleString('pt-BR') : references.length ? references.length : '—'}</b>
-              <span>referências</span>
-            </div>
-            <div className="metric">
-              <b>{perYear != null ? perYear.toLocaleString('pt-BR') : '—'}</b>
-              <span>citações/ano</span>
-            </div>
-            <div className="metric">
-              <b>{draft.openAccess ? (draft.openAccess.isOa ? (draft.openAccess.status ? draft.openAccess.status.toUpperCase() : 'Sim') : 'Não') : '—'}</b>
-              <span>acesso aberto</span>
-            </div>
-          </div>
-
-          {(draft.openAccess?.pdfUrl || draft.openAccess?.url || draft.doi) && (
-            <div className="d-links">
-              {draft.openAccess?.pdfUrl && (
-                <a href={draft.openAccess.pdfUrl} target="_blank" rel="noreferrer">
-                  PDF em acesso aberto <Icon name="external" size={11} />
-                </a>
-              )}
-              {draft.openAccess?.url && (
-                <a href={draft.openAccess.url} target="_blank" rel="noreferrer">
-                  Página OA <Icon name="external" size={11} />
-                </a>
-              )}
-              {draft.doi && (
-                <a href={`https://doi.org/${draft.doi}`} target="_blank" rel="noreferrer">
-                  DOI <Icon name="external" size={11} />
-                </a>
-              )}
-            </div>
-          )}
-
-          <div className="d-copy-row">
-            <details className="more-menu copy-menu" ref={copyMenuRef}>
-              <summary className="btn sm" title="Copiar referência, BibTeX, chave ou DOI">
-                <Icon name="copy" size={13} /> Copiar citação <Icon name="chevron" size={11} />
-              </summary>
-              <div className="more-pop">
-                <button type="button" onClick={() => void copyItem('abnt')}>
-                  <Icon name="quote" size={13} /> Citação ABNT
-                </button>
-                <button type="button" onClick={() => void copyItem('bibtex')}>
-                  <span className="mp-tok">@</span> BibTeX
-                </button>
-                <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
-                  <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
-                </button>
-                <button type="button" onClick={() => void copyItem('doi')} disabled={!draft.doi}>
-                  <span className="mp-tok">doi</span> {draft.doi ? 'Copiar DOI' : 'Sem DOI'}
-                </button>
-              </div>
-            </details>
-            <span className="d-copy-hint">ABNT, BibTeX, chave ou DOI</span>
-          </div>
         </header>
 
-        {draft.abstract && (
-          <details className="d-abstract">
-            <summary>
-              Resumo{draft.abstractSource ? <em> · {sourceLabel(draft.abstractSource)}</em> : null}
-            </summary>
-            <p>{draft.abstract}</p>
-          </details>
-        )}
+        <div className="d-tabs" role="tablist" aria-label="Seções do item">
+          {DETAIL_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`dtab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`dpane-${t.id}`}
+              className={'d-tab' + (tab === t.id ? ' active' : '')}
+              onClick={() => {
+                setTab(t.id);
+                scrollRef.current?.scrollTo({ top: 0 });
+                revealTop();
+              }}
+            >
+              {t.label}
+              {t.id === 'fichamento' && annotations.length > 0 && <em>{annotations.length}</em>}
+              {t.id === 'anexos' && draft.attachments.length > 0 && <em>{draft.attachments.length}</em>}
+            </button>
+          ))}
+        </div>
+      </div>
 
-        <details className="sec" open>
-          <summary>Fichamento</summary>
-          <div className="sec-body">
-            <div className="review-grid">
-              {(
-                [
-                  ['question', 'Pergunta', 'Pergunta, objetivo, contexto…'],
-                  ['method', 'Método', 'Desenho, amostra, dados…'],
-                  ['findings', 'Resultados', 'Achados principais…'],
-                  ['limitations', 'Limitações', 'Lacunas e críticas…'],
-                ] as Array<['question' | 'method' | 'findings' | 'limitations', string, string]>
-              ).map(([key, label, ph]) => (
-                <label key={key}>
-                  <span>{label}</span>
-                  <textarea
-                    className="input textarea"
-                    rows={2}
-                    placeholder={ph}
-                    value={draft.review?.[key] ?? ''}
-                    onChange={(e) => patch({ review: { ...(draft.review ?? {}), [key]: e.target.value } })}
-                  />
-                </label>
-              ))}
+      <div className="detail-scroll" ref={scrollRef}>
+        {tab === 'ficha' && (
+          <div className="d-pane" role="tabpanel" id="dpane-ficha" aria-labelledby="dtab-ficha">
+            <div className="metrics" role="group" aria-label="Métricas">
+              <div className="metric">
+                <b>{draft.citedByCount != null ? draft.citedByCount.toLocaleString('pt-BR') : '—'}</b>
+                <span>citações</span>
+              </div>
+              <div className="metric">
+                <b>{draft.referenceCount != null ? draft.referenceCount.toLocaleString('pt-BR') : references.length ? references.length : '—'}</b>
+                <span>referências</span>
+              </div>
+              <div className="metric">
+                <b>{perYear != null ? perYear.toLocaleString('pt-BR') : '—'}</b>
+                <span>citações/ano</span>
+              </div>
+              <div className="metric">
+                <b>{draft.openAccess ? (draft.openAccess.isOa ? (draft.openAccess.status ? draft.openAccess.status.toUpperCase() : 'Sim') : 'Não') : '—'}</b>
+                <span>acesso aberto</span>
+              </div>
             </div>
 
-            {annotations.length > 0 && (
-              <div className="excerpts">
-                <div className="mini-label">Trechos do PDF <em>{annotations.length}</em></div>
-                {annotations.map((a) => {
-                  const att = draft.attachments.find((x) => x.id === a.attachmentId);
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={'excerpt sw-' + a.color}
-                      onClick={() => att && onOpenAttachment(item, att, a.page)}
-                      title={`Abrir PDF na página ${a.page}`}
-                    >
-                      <span className="excerpt-page">p. {a.page}</span>
-                      <span className="excerpt-text">“{a.text}”</span>
-                      {a.note && <span className="excerpt-note">{a.note}</span>}
-                      {a.tag && <span className={'excerpt-tag tag-c' + tagColorIndex(a.tag)}>{a.tag}</span>}
-                    </button>
-                  );
-                })}
+            {(draft.openAccess?.pdfUrl || draft.openAccess?.url || draft.doi) && (
+              <div className="d-links">
+                {draft.openAccess?.pdfUrl && (
+                  <a href={draft.openAccess.pdfUrl} target="_blank" rel="noreferrer">
+                    PDF em acesso aberto <Icon name="external" size={11} />
+                  </a>
+                )}
+                {draft.openAccess?.url && (
+                  <a href={draft.openAccess.url} target="_blank" rel="noreferrer">
+                    Página OA <Icon name="external" size={11} />
+                  </a>
+                )}
+                {draft.doi && (
+                  <a href={`https://doi.org/${draft.doi}`} target="_blank" rel="noreferrer">
+                    DOI <Icon name="external" size={11} />
+                  </a>
+                )}
               </div>
             )}
 
-            <label className="fld">
-              <span>Notas livres</span>
+            <div className="d-copy-row">
+              <details className="more-menu copy-menu" ref={copyMenuRef}>
+                <summary className="btn sm" title="Copiar referência, BibTeX, chave ou DOI">
+                  <Icon name="copy" size={13} /> Copiar citação <Icon name="chevron" size={11} />
+                </summary>
+                <div className="more-pop">
+                  <button type="button" onClick={() => void copyItem('abnt')}>
+                    <Icon name="quote" size={13} /> Citação ABNT
+                  </button>
+                  <button type="button" onClick={() => void copyItem('bibtex')}>
+                    <span className="mp-tok">@</span> BibTeX
+                  </button>
+                  <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
+                    <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
+                  </button>
+                  <button type="button" onClick={() => void copyItem('doi')} disabled={!draft.doi}>
+                    <span className="mp-tok">doi</span> {draft.doi ? 'Copiar DOI' : 'Sem DOI'}
+                  </button>
+                </div>
+              </details>
+              <span className="d-copy-hint">ABNT, BibTeX, chave ou DOI</span>
+            </div>
+
+            <section className="d-card">
+              <h4 className="d-card-title">
+                Resumo{draft.abstractSource ? <em> · {sourceLabel(draft.abstractSource)}</em> : null}
+              </h4>
+              {draft.abstract ? (
+                <p className="d-abstract-text">{draft.abstract}</p>
+              ) : (
+                <p className="hint">Sem resumo. Preencha na aba Metadados.</p>
+              )}
+            </section>
+
+            <section className="d-card">
+              <div className="tag-edit">
+                <span className="mini-label">Tags</span>
+                <div className="tag-chips">
+                  {tags.map((t) => (
+                    <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
+                      {t}
+                      <button
+                        type="button"
+                        aria-label={`Remover tag ${t}`}
+                        onClick={() => {
+                          setTagsText(keywordsToText(tags.filter((x) => x !== t)));
+                          setDirty(true);
+                        }}
+                      >
+                        <Icon name="x" size={10} />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    className="tag-input"
+                    placeholder="+ tag"
+                    aria-label="Adicionar tag"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                        e.preventDefault();
+                        addTag((e.target as HTMLInputElement).value);
+                        (e.target as HTMLInputElement).value = '';
+                      }
+                    }}
+                    onBlur={(e) => {
+                      if (e.target.value.trim()) {
+                        addTag(e.target.value);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="tag-edit">
+                <span className="mini-label">Pastas <em>projeto ou capítulo</em></span>
+                <div className="tag-chips">
+                  {uniqueStrings([...(draft.collections ?? []), ...folders.filter((f) => (draft.collections ?? []).includes(f))]).map((f) => (
+                    <span className="tag-chip folder" key={f}>
+                      <Icon name="folder" size={11} /> {f}
+                      <button
+                        type="button"
+                        aria-label={`Remover da pasta ${f}`}
+                        onClick={() => patch({ collections: (draft.collections ?? []).filter((x) => x !== f) })}
+                      >
+                        <Icon name="x" size={10} />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    className="tag-input folder-input"
+                    list="lsd-folders"
+                    placeholder="+ pasta"
+                    aria-label="Adicionar a uma pasta"
+                    value={folderInput}
+                    onChange={(e) => setFolderInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                        e.preventDefault();
+                        addFolder(folderInput);
+                        setFolderInput('');
+                      }
+                    }}
+                    onBlur={() => {
+                      if (folderInput.trim()) {
+                        addFolder(folderInput);
+                        setFolderInput('');
+                      }
+                    }}
+                  />
+                  <datalist id="lsd-folders">
+                    {folders.map((f) => (
+                      <option key={f} value={f} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {tab === 'fichamento' && (
+          <div className="d-pane" role="tabpanel" id="dpane-fichamento" aria-labelledby="dtab-fichamento">
+            <section className="d-card">
+              <h4 className="d-card-title">Leitura estruturada</h4>
+              <div className="review-grid">
+                {(
+                  [
+                    ['question', 'Pergunta', 'Pergunta, objetivo, contexto…'],
+                    ['method', 'Método', 'Desenho, amostra, dados…'],
+                    ['findings', 'Resultados', 'Achados principais…'],
+                    ['limitations', 'Limitações', 'Lacunas e críticas…'],
+                  ] as Array<['question' | 'method' | 'findings' | 'limitations', string, string]>
+                ).map(([key, label, ph]) => (
+                  <label key={key}>
+                    <span>{label}</span>
+                    <textarea
+                      className="input textarea"
+                      rows={2}
+                      placeholder={ph}
+                      value={draft.review?.[key] ?? ''}
+                      onChange={(e) => patch({ review: { ...(draft.review ?? {}), [key]: e.target.value } })}
+                    />
+                  </label>
+                ))}
+              </div>
+            </section>
+
+            <section className="d-card">
+              <h4 className="d-card-title">Notas livres</h4>
               <textarea
                 className="input textarea"
-                rows={3}
+                rows={4}
                 placeholder="Anotações gerais…"
                 value={draft.notes ?? ''}
                 onChange={(e) => patch({ notes: e.target.value })}
+                aria-label="Notas livres"
               />
-            </label>
+            </section>
 
-            <div className="tag-edit">
-              <span className="mini-label">Tags</span>
-              <div className="tag-chips">
-                {tags.map((t) => (
-                  <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
-                    {t}
-                    <button
-                      type="button"
-                      aria-label={`Remover tag ${t}`}
-                      onClick={() => {
-                        setTagsText(keywordsToText(tags.filter((x) => x !== t)));
-                        setDirty(true);
-                      }}
-                    >
-                      <Icon name="x" size={10} />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  className="tag-input"
-                  placeholder="+ tag"
-                  aria-label="Adicionar tag"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
-                      e.preventDefault();
-                      addTag((e.target as HTMLInputElement).value);
-                      (e.target as HTMLInputElement).value = '';
-                    }
-                  }}
-                  onBlur={(e) => {
-                    if (e.target.value.trim()) {
-                      addTag(e.target.value);
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="tag-edit">
-              <span className="mini-label">Pastas <em>para organizar por projeto ou capítulo</em></span>
-              <div className="tag-chips">
-                {uniqueStrings([...(draft.collections ?? []), ...folders.filter((f) => (draft.collections ?? []).includes(f))]).map((f) => (
-                  <span className="tag-chip folder" key={f}>
-                    <Icon name="folder" size={11} /> {f}
-                    <button
-                      type="button"
-                      aria-label={`Remover da pasta ${f}`}
-                      onClick={() => patch({ collections: (draft.collections ?? []).filter((x) => x !== f) })}
-                    >
-                      <Icon name="x" size={10} />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  className="tag-input folder-input"
-                  list="lsd-folders"
-                  placeholder="+ pasta"
-                  aria-label="Adicionar a uma pasta"
-                  value={folderInput}
-                  onChange={(e) => setFolderInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
-                      e.preventDefault();
-                      addFolder(folderInput);
-                      setFolderInput('');
-                    }
-                  }}
-                  onBlur={() => {
-                    if (folderInput.trim()) {
-                      addFolder(folderInput);
-                      setFolderInput('');
-                    }
-                  }}
-                />
-                <datalist id="lsd-folders">
-                  {folders.map((f) => (
-                    <option key={f} value={f} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
+            <section className="d-card">
+              <h4 className="d-card-title">Trechos do PDF <em>{annotations.length}</em></h4>
+              {annotations.length === 0 ? (
+                <p className="hint">Marque trechos no PDF para vê-los aqui.</p>
+              ) : (
+                <div className="excerpts">
+                  {annotations.map((a) => {
+                    const att = draft.attachments.find((x) => x.id === a.attachmentId);
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={'excerpt sw-' + a.color}
+                        onClick={() => att && onOpenAttachment(item, att, a.page)}
+                        title={`Abrir PDF na página ${a.page}`}
+                      >
+                        <span className="excerpt-page">p. {a.page}</span>
+                        <span className="excerpt-text">“{a.text}”</span>
+                        {a.note && <span className="excerpt-note">{a.note}</span>}
+                        {a.tag && <span className={'excerpt-tag tag-c' + tagColorIndex(a.tag)}>{a.tag}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
-        </details>
+        )}
 
-        <details className="sec" open>
-          <summary>Bibliometria</summary>
-          <div className="sec-body">
+        {tab === 'bibliometria' && (
+          <div className="d-pane" role="tabpanel" id="dpane-bibliometria" aria-labelledby="dtab-bibliometria">
             <div className="sec-meta">
               {enriched ? (
                 <>
@@ -618,52 +682,66 @@ export function ItemDetail({
               </button>
             </div>
 
-            {keywordsPlus.length > 0 && (
-              <div className="kv-block">
-                <div className="mini-label">Palavras-chave indexadas <em>MeSH</em></div>
-                <div className="chips">
-                  {keywordsPlus.map((k) => (
-                    <span className="chip" key={k}>{k}</span>
-                  ))}
-                </div>
-              </div>
+            {(keywordsPlus.length > 0 ||
+              concepts.length > 0 ||
+              (draft.subjects?.length ?? 0) > 0 ||
+              (draft.topics?.length ?? 0) > 0 ||
+              (draft.countries?.length ?? 0) > 0 ||
+              (draft.institutions?.length ?? 0) > 0 ||
+              (draft.affiliations?.length ?? 0) > 0) ? (
+              <section className="d-card d-stack">
+                <h4 className="d-card-title">Classificação</h4>
+                {keywordsPlus.length > 0 && (
+                  <div className="kv-block">
+                    <div className="mini-label">Palavras-chave indexadas <em>MeSH</em></div>
+                    <div className="chips">
+                      {keywordsPlus.map((k) => (
+                        <span className="chip" key={k}>{k}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {concepts.length > 0 && (
+                  <div className="kv-block">
+                    <div className="mini-label">Conceitos</div>
+                    <div className="chips">
+                      {concepts.map((c) => (
+                        <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(draft.subjects?.length ?? 0) > 0 && (
+                  <div className="kv"><b>Áreas</b><span>{draft.subjects!.join(' · ')}</span></div>
+                )}
+                {(draft.topics?.length ?? 0) > 0 && (
+                  <div className="kv"><b>Tópicos</b><span>{draft.topics!.join(' · ')}</span></div>
+                )}
+                {(draft.countries?.length ?? 0) > 0 && (
+                  <div className="kv"><b>Países</b><span>{uniqueStrings(draft.countries!.map(countryName).filter(Boolean)).join(' · ')}</span></div>
+                )}
+                {(draft.institutions?.length ?? 0) > 0 && (
+                  <div className="kv"><b>IES</b><span>{draft.institutions!.join('; ')}</span></div>
+                )}
+                {(draft.affiliations?.length ?? 0) > 0 && (
+                  <details className="sub-det">
+                    <summary>Vínculos institucionais ({draft.affiliations!.length})</summary>
+                    <ul className="ref-list">
+                      {draft.affiliations!.map((a, i) => (
+                        <li key={i}>{a}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
+            ) : (
+              <p className="hint">Sem classificação temática. Use “Buscar metadados” para completar.</p>
             )}
 
-            {concepts.length > 0 && (
-              <div className="kv-block">
-                <div className="mini-label">Conceitos</div>
-                <div className="chips">
-                  {concepts.map((c) => (
-                    <span className="chip soft" key={c.name} title={c.score != null ? `score ${c.score.toFixed(2)}` : undefined}>{c.name}</span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {(draft.subjects?.length ?? 0) > 0 && (
-              <div className="kv"><b>Áreas</b><span>{draft.subjects!.join(' · ')}</span></div>
-            )}
-            {(draft.topics?.length ?? 0) > 0 && (
-              <div className="kv"><b>Tópicos</b><span>{draft.topics!.join(' · ')}</span></div>
-            )}
-            {(draft.countries?.length ?? 0) > 0 && (
-              <div className="kv"><b>Países</b><span>{uniqueStrings(draft.countries!.map(countryName).filter(Boolean)).join(' · ')}</span></div>
-            )}
-            {(draft.institutions?.length ?? 0) > 0 && (
-              <div className="kv"><b>IES</b><span>{draft.institutions!.join('; ')}</span></div>
-            )}
-            {(draft.affiliations?.length ?? 0) > 0 && (
-              <details className="sub-det">
-                <summary>Vínculos institucionais ({draft.affiliations!.length})</summary>
-                <ul className="ref-list">
-                  {draft.affiliations!.map((a, i) => (
-                    <li key={i}>{a}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <details className="sub-det">
-              <summary>Referências citadas ({references.length})</summary>
+            <section className="d-card d-stack">
+              <h4 className="d-card-title">Referências citadas <em>{references.length}</em></h4>
               {references.length ? (
                 <>
                   <ol className="ref-list numbered">
@@ -680,31 +758,24 @@ export function ItemDetail({
               ) : (
                 <p className="hint">Nenhuma referência disponível.</p>
               )}
-            </details>
-            {draft.referencedWorks?.length > 0 && (
-              <details className="sub-det subtle">
-                <summary>Detalhes técnicos</summary>
-                <p className="hint">IDs OpenAlex das obras referenciadas: {draft.referencedWorks.length}.</p>
-              </details>
-            )}
+              {draft.referencedWorks?.length > 0 && (
+                <details className="sub-det subtle">
+                  <summary>Detalhes técnicos</summary>
+                  <p className="hint">IDs OpenAlex das obras referenciadas: {draft.referencedWorks.length}.</p>
+                </details>
+              )}
+            </section>
           </div>
-        </details>
+        )}
 
-        <details className="sec" open>
-          <summary>
-            Anexos <em>{draft.attachments.length}</em>
-            <button
-              type="button"
-              className="link-btn sec-action"
-              onClick={(e) => {
-                e.preventDefault();
-                onOpenAddPdf();
-              }}
-            >
-              + PDF
-            </button>
-          </summary>
-          <div className="sec-body">
+        {tab === 'anexos' && (
+          <div className="d-pane" role="tabpanel" id="dpane-anexos" aria-labelledby="dtab-anexos">
+            <div className="d-pane-head">
+              <h4 className="d-card-title">PDFs anexados <em>{draft.attachments.length}</em></h4>
+              <button type="button" className="btn sm" onClick={onOpenAddPdf}>
+                <Icon name="plus" size={13} /> Enviar PDF
+              </button>
+            </div>
             {draft.attachments.length === 0 ? (
               <div className="att-empty">
                 <span>Nenhum PDF anexado.</span>
@@ -753,11 +824,10 @@ export function ItemDetail({
               <p className="hint">No modo local os PDFs ficam neste navegador.</p>
             )}
           </div>
-        </details>
+        )}
 
-        <details className="sec">
-          <summary>Metadados</summary>
-          <div className="sec-body">
+        {tab === 'metadados' && (
+          <div className="d-pane" role="tabpanel" id="dpane-metadados" aria-labelledby="dtab-metadados">
             <div className="form-grid">
               <label className="span2">
                 <span>Autores <em>um por linha</em></span>
@@ -850,7 +920,7 @@ export function ItemDetail({
               </button>
             </div>
           </div>
-        </details>
+        )}
       </div>
 
       <div className="d-foot">

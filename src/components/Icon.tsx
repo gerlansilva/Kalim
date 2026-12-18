@@ -28,6 +28,7 @@ type IconName =
   | 'paste'
   | 'chevronLeft'
   | 'chevronRight'
+  | 'menu'
   | 'quote';
 
 const PATHS: Record<IconName, string> = {
@@ -58,6 +59,7 @@ const PATHS: Record<IconName, string> = {
   paste: 'M9 4h6v3H9V4ZM7 5H5v15h14V5h-2M9 12h6m-6 4h4',
   chevronLeft: 'm14 6-6 6 6 6',
   chevronRight: 'm10 6 6 6-6 6',
+  menu: 'M4 7h16M4 12h16M4 17h16',
   quote: 'M5 11h5v5H5v-5Zm0 0c0-3 1.6-5 4.5-6M14 11h5v5h-5v-5Zm0 0c0-3 1.6-5 4.5-6',
 };
 

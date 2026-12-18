@@ -9,6 +9,8 @@ interface MatrixViewProps {
   onClose: () => void;
   /** Abre o PDF do item na página do trecho clicado. */
   onOpenExcerpt: (itemId: string, attachmentId: string, page: number) => void;
+  /** Renderiza dentro da aba Síntese (sem o modal). */
+  embedded?: boolean;
 }
 
 function downloadText(name: string, text: string, mime: string) {
@@ -23,21 +25,21 @@ function downloadText(name: string, text: string, mime: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function MatrixView({ items, onClose, onOpenExcerpt }: MatrixViewProps) {
+export function MatrixView({ items, onClose, onOpenExcerpt, embedded = false }: MatrixViewProps) {
   const matrix = useMemo(() => buildMatrix(items), [items]);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (!embedded && e.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', onKey);
+    if (!embedded) window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
       if (copyTimer.current) window.clearTimeout(copyTimer.current);
     };
-  }, [onClose]);
+  }, [embedded, onClose]);
 
   async function copyMarkdown() {
     const md = matrixToMarkdown(matrix);
@@ -51,20 +53,21 @@ export function MatrixView({ items, onClose, onOpenExcerpt }: MatrixViewProps) {
     }
   }
 
-  return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal modal-xl matrix-modal" role="dialog" aria-modal="true" aria-labelledby="matrix-title">
-        <div className="modal-head matrix-head">
-          <div>
-            <h2 id="matrix-title">Matriz de trechos</h2>
-            <p className="modal-sub">
-              Cada tag de marcação vira uma coluna; cada artigo com trechos, uma linha. Clique num trecho para abrir o PDF na página.
-            </p>
-          </div>
+  const content = (
+    <>
+      <div className={embedded ? 'matrix-head matrix-head-inline' : 'modal-head matrix-head'}>
+        <div>
+          <h2 id="matrix-title">Matriz de trechos</h2>
+          <p className="modal-sub">
+            Cada tag de marcação vira uma coluna; cada artigo com trechos, uma linha. Clique num trecho para abrir o PDF na página.
+          </p>
+        </div>
+        {!embedded && (
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
           </button>
-        </div>
+        )}
+      </div>
 
         {matrix.totalTagged === 0 ? (
           <div className="modal-body">
@@ -167,6 +170,15 @@ export function MatrixView({ items, onClose, onOpenExcerpt }: MatrixViewProps) {
             </div>
           </>
         )}
+    </>
+  );
+
+  if (embedded) return <div className="matrix-embed">{content}</div>;
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal modal-xl matrix-modal" role="dialog" aria-modal="true" aria-labelledby="matrix-title">
+        {content}
       </div>
     </div>
   );

@@ -118,9 +118,11 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'matrix' | null>(null);
+  const [modal, setModal] = useState<'add' | 'export' | 'settings' | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
+  const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
+  const [sideOpen, setSideOpen] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
@@ -146,6 +148,34 @@ export default function App() {
     libraryRef.current = lib;
     setLibrary(lib);
   }, []);
+
+  // Fecha a gaveta de navegação em telas estreitas com Esc.
+  useEffect(() => {
+    if (!sideOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSideOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sideOpen]);
+
+  // Fecha o menu da conta (rodapé da barra lateral) ao clicar fora ou pressionar Esc.
+  useEffect(() => {
+    if (!stateOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (!el?.closest?.('.side-account')) setStateOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStateOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [stateOpen]);
 
   /* ------------------------------- inicialização ------------------------------- */
 
@@ -733,8 +763,14 @@ export default function App() {
   }, []);
 
   const openExcerpt = useCallback((itemId: string, attachmentId: string, page: number) => {
-    setModal(null);
     setViewer({ itemId, attachmentId, page });
+  }, []);
+
+  const openMatrix = useCallback(() => {
+    setSelectedId(null);
+    setCenterTab('matrix');
+    setSideOpen(false);
+    setStateOpen(false);
   }, []);
 
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
@@ -1172,6 +1208,15 @@ export default function App() {
   return (
     <div className={'app' + (selectedIds.size ? ' has-bulk' : '')}>
       <header className="topbar">
+        <button
+          type="button"
+          className="icon-btn side-toggle"
+          onClick={() => setSideOpen(true)}
+          aria-label="Abrir navegação"
+          title="Biblioteca, filtros e conta"
+        >
+          <Icon name="menu" size={18} />
+        </button>
         <div className="brand">
           <span className="brand-mark">L</span>
           <b className="brand-name">LitSpace</b>
@@ -1246,187 +1291,253 @@ export default function App() {
 
         <div className="topbar-right">
           {saving && <span className="saving-pill">Salvando…</span>}
-          <div className="state-wrap">
-            <button
-              type="button"
-              className={'tb-mode ' + (mode === 'github' ? 'ok' : 'local')}
-              onClick={() => setStateOpen((v) => !v)}
-              aria-expanded={stateOpen}
-              aria-haspopup="menu"
-            >
-              <i className={'dot ' + (mode === 'github' ? 'green' : 'ochre')} />
-              <span className="tb-mode-text">{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Local'}</span>
-              <Icon name="chevron" size={12} />
-            </button>
-            {stateOpen && (
-              <>
-                <div className="pop-backdrop" onClick={() => setStateOpen(false)} />
-                <div className="state-menu" role="menu">
-                  {mode === 'github' ? (
-                    <>
-                      <div className="sm-head"><i className="dot green" /> Conectado ao GitHub</div>
-                      <a href={repoUrl} target="_blank" rel="noreferrer" role="menuitem" onClick={() => setStateOpen(false)}>
-                        Abrir repositório <Icon name="external" size={12} />
-                      </a>
-                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); void reloadFromGitHub(); }} disabled={!!busy || saving}>
-                        <Icon name="refresh" size={13} /> Recarregar
-                      </button>
-                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setModal('settings'); }}>
-                        <Icon name="settings" size={13} /> Configurações
-                      </button>
-                      <button type="button" role="menuitem" className="danger" onClick={() => { setStateOpen(false); void disconnectGitHub(); }}>
-                        Desconectar
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <div className="sm-head">Dados só neste navegador.</div>
-                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); void connectGitHub(); }} disabled={connecting || !!busy}>
-                        <Icon name="git" size={13} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
-                      </button>
-                      <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setModal('settings'); }}>
-                        <Icon name="settings" size={13} /> Configurações
-                      </button>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
           <button type="button" className="btn primary" onClick={() => openAdd('doi')} disabled={!ready || !!busy}>
             <Icon name="plus" size={15} /> Adicionar
           </button>
         </div>
       </header>
 
-      <main className={'workspace' + (selectedId ? ' has-detail' : '')}>
-        <aside className="sidebar">
-          <div className="side-group">
-            <h3>Leitura</h3>
-            <nav className="side-nav">
-              <button
-                type="button"
-                className={'side-item' + (facets.length === 0 ? ' active' : '')}
-                onClick={() => setFacets([])}
-                title="Mostrar todos os status de leitura"
-              >
-                <Icon name="book" size={15} />
-                <span>Todos</span>
-                <em>{counts.all}</em>
-              </button>
-              {STATUS_FACETS.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={'side-item' + (facets.includes(id) ? ' active' : '')}
-                  aria-pressed={facets.includes(id)}
-                  onClick={() => toggleFacet(id)}
-                  title={`${FACET_LABELS[id]} · clique para combinar filtros`}
-                >
-                  {facetIcon(id)}
-                  <span>{FACET_LABELS[id]}</span>
-                  <em>{counts[id]}</em>
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          <div className="side-group">
-            <h3>Filtros <em className="side-hint">combináveis</em></h3>
-            <nav className="side-nav">
-              {OTHER_FACETS.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={'side-item' + (facets.includes(id) ? ' active' : '')}
-                  aria-pressed={facets.includes(id)}
-                  onClick={() => toggleFacet(id)}
-                  title={`${FACET_LABELS[id]} · clique para combinar filtros`}
-                >
-                  {facetIcon(id)}
-                  <span>{FACET_LABELS[id]}</span>
-                  <em>{counts[id]}</em>
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          <div className="side-group">
-            <h3>Síntese</h3>
-            <nav className="side-nav">
-              <button
-                type="button"
-                className="side-item side-matrix"
-                onClick={() => setModal('matrix')}
-                title="Matriz de trechos: colunas por tag, linhas por artigo"
-              >
-                <Icon name="columns" size={15} />
-                <span>Matriz de trechos</span>
-                <em>{matrixStats.totalTagged}</em>
-              </button>
-            </nav>
-          </div>
-
-          {folders.length > 0 && (
-            <div className="side-group">
-              <h3>Pastas</h3>
-              <div className="tag-list">
-                {folders.map((f) => {
-                  const n = library.items.filter((it) => (it.collections ?? []).includes(f)).length;
-                  return (
-                    <button
-                      key={f}
-                      type="button"
-                      className={'tag-row' + (folder === f ? ' on' : '')}
-                      onClick={() => setFolder(folder === f ? null : f)}
-                      title={`Pasta “${f}”`}
-                    >
-                      <span><Icon name="folder" size={12} /> {f}</span>
-                      <em>{n}</em>
-                    </button>
-                  );
-                })}
-              </div>
+      <main className={'workspace' + (selectedId ? ' has-detail' : '') + (centerTab === 'matrix' ? ' is-matrix' : '')}>
+        <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
+          <div className="side-mobile-head">
+            <div className="brand">
+              <span className="brand-mark">L</span>
+              <b className="brand-name">LitSpace</b>
             </div>
-          )}
+            <button type="button" className="icon-btn" onClick={() => setSideOpen(false)} aria-label="Fechar navegação">
+              <Icon name="x" size={16} />
+            </button>
+          </div>
 
-          {topTags.length > 0 && (
+          <div className="side-scroll">
             <div className="side-group">
-              <h3>Tags</h3>
-              <div className="tag-list">
-                {topTags.map(([tag, n]) => (
+              <h3>Biblioteca</h3>
+              <nav className="side-nav" aria-label="Biblioteca">
+                <button
+                  type="button"
+                  className={'side-item' + (facets.length === 0 && centerTab === 'library' ? ' active' : '')}
+                  onClick={() => {
+                    setFacets([]);
+                    setCenterTab('library');
+                    setSideOpen(false);
+                  }}
+                  title="Mostrar todos os status de leitura"
+                >
+                  <Icon name="book" size={15} />
+                  <span>Todos os itens</span>
+                  <em>{counts.all}</em>
+                </button>
+                {STATUS_FACETS.map((id) => (
                   <button
-                    key={tag}
+                    key={id}
                     type="button"
-                    className={'tag-row' + (tagFilter === tag ? ' on' : '')}
-                    onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
-                    title={`Filtrar por “${tag}”`}
+                    className={'side-item' + (facets.includes(id) ? ' active' : '')}
+                    aria-pressed={facets.includes(id)}
+                    onClick={() => {
+                      toggleFacet(id);
+                      setCenterTab('library');
+                      setSideOpen(false);
+                    }}
+                    title={`${FACET_LABELS[id]} · clique para combinar filtros`}
                   >
-                    <span><i className={'tag-dot tag-c' + tagColorIndex(tag)} /> #{tag}</span>
-                    <em>{n}</em>
+                    {facetIcon(id)}
+                    <span>{FACET_LABELS[id]}</span>
+                    <em>{counts[id]}</em>
                   </button>
                 ))}
-              </div>
+              </nav>
             </div>
-          )}
 
-          <div className="side-foot">
-            {mode === 'github' ? (
-              <a href={repoUrl} target="_blank" rel="noreferrer" className="side-repo" title="Abrir repositório no GitHub">
-                <Icon name="git" size={13} /> {settings.githubOwner}/{settings.githubRepo}
-              </a>
-            ) : (
-              <>
-                <span>Local · só neste navegador</span>
-                <button type="button" className="link-btn" onClick={() => void connectGitHub()} disabled={connecting || !!busy}>
-                  {connecting ? 'Conectando…' : 'Conectar GitHub'}
+            <div className="side-group">
+              <h3>Filtros <em className="side-hint">combináveis</em></h3>
+              <nav className="side-nav" aria-label="Filtros">
+                {OTHER_FACETS.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={'side-item' + (facets.includes(id) ? ' active' : '')}
+                    aria-pressed={facets.includes(id)}
+                    onClick={() => {
+                      toggleFacet(id);
+                      setCenterTab('library');
+                      setSideOpen(false);
+                    }}
+                    title={`${FACET_LABELS[id]} · clique para combinar filtros`}
+                  >
+                    {facetIcon(id)}
+                    <span>{FACET_LABELS[id]}</span>
+                    <em>{counts[id]}</em>
+                  </button>
+                ))}
+              </nav>
+            </div>
+
+            <div className="side-group">
+              <h3>Síntese</h3>
+              <nav className="side-nav" aria-label="Síntese">
+                <button
+                  type="button"
+                  className={'side-item side-matrix' + (centerTab === 'matrix' && !selectedId ? ' active' : '')}
+                  onClick={openMatrix}
+                  title="Matriz de trechos: colunas por tag, linhas por artigo"
+                >
+                  <Icon name="columns" size={15} />
+                  <span>Matriz de trechos</span>
+                  <em>{matrixStats.totalTagged}</em>
                 </button>
-              </>
+              </nav>
+            </div>
+
+            <div className="side-group">
+              <h3>Pastas</h3>
+              {folders.length > 0 ? (
+                <div className="tag-list">
+                  {folders.map((f) => {
+                    const n = library.items.filter((it) => (it.collections ?? []).includes(f)).length;
+                    return (
+                      <button
+                        key={f}
+                        type="button"
+                        className={'tag-row' + (folder === f ? ' on' : '')}
+                        onClick={() => {
+                          setFolder(folder === f ? null : f);
+                          setCenterTab('library');
+                          setSideOpen(false);
+                        }}
+                        title={`Pasta “${f}”`}
+                      >
+                        <span><Icon name="folder" size={12} /> {f}</span>
+                        <em>{n}</em>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="side-empty">Nenhuma pasta ainda.</p>
+              )}
+            </div>
+
+            <div className="side-group">
+              <h3>Tags</h3>
+              {topTags.length > 0 ? (
+                <div className="tag-list">
+                  {topTags.map(([tag, n]) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={'tag-row' + (tagFilter === tag ? ' on' : '')}
+                      onClick={() => {
+                        setTagFilter(tagFilter === tag ? null : tag);
+                        setCenterTab('library');
+                        setSideOpen(false);
+                      }}
+                      title={`Filtrar por “${tag}”`}
+                    >
+                      <span><i className={'tag-dot tag-c' + tagColorIndex(tag)} /> #{tag}</span>
+                      <em>{n}</em>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="side-empty">Nenhuma tag ainda.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="side-account">
+            <button
+              type="button"
+              className={'account-btn ' + (mode === 'github' ? 'ok' : 'local')}
+              onClick={() => setStateOpen((v) => !v)}
+              aria-expanded={stateOpen}
+              aria-haspopup="menu"
+              title={mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Conectar ao GitHub'}
+            >
+              <span className="account-avatar">
+                {mode === 'github' ? (settings.githubOwner || 'G').slice(0, 1).toUpperCase() : <Icon name="git" size={15} />}
+              </span>
+              <span className="account-text">
+                <b>{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Entrar com GitHub'}</b>
+                <em>
+                  {mode === 'github' ? (
+                    <>
+                      <i className="dot green" /> GitHub conectado
+                    </>
+                  ) : (
+                    'Conta local · só neste navegador'
+                  )}
+                </em>
+              </span>
+              <Icon name="chevron" size={13} className="account-chev" />
+            </button>
+
+            {stateOpen && (
+              <div className="state-menu account-menu" role="menu">
+                {mode === 'github' ? (
+                  <>
+                    <div className="sm-head"><i className="dot green" /> GitHub conectado</div>
+                    <a href={repoUrl} target="_blank" rel="noreferrer" role="menuitem" onClick={() => setStateOpen(false)}>
+                      Abrir repositório <Icon name="external" size={12} />
+                    </a>
+                    <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); void reloadFromGitHub(); }} disabled={!!busy || saving}>
+                      <Icon name="refresh" size={13} /> Recarregar
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>
+                      <Icon name="settings" size={13} /> Configurações
+                    </button>
+                    <div className="mp-divider" />
+                    <button type="button" role="menuitem" className="danger" onClick={() => { setStateOpen(false); setSideOpen(false); void disconnectGitHub(); }}>
+                      Desconectar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="sm-head">Dados só neste navegador.</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="account-connect"
+                      onClick={() => { setStateOpen(false); setSideOpen(false); void connectGitHub(); }}
+                      disabled={connecting || !!busy}
+                    >
+                      <Icon name="git" size={13} /> {connecting ? 'Conectando…' : 'Conectar GitHub'}
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>
+                      <Icon name="settings" size={13} /> Configurações
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         </aside>
+        {sideOpen && <div className="side-backdrop" onClick={() => setSideOpen(false)} />}
 
         <section className="center">
+          <div className="view-tabs" role="tablist" aria-label="Visões da biblioteca">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerTab === 'library'}
+              className={'view-tab' + (centerTab === 'library' ? ' active' : '')}
+              onClick={() => setCenterTab('library')}
+            >
+              <Icon name="book" size={14} /> Biblioteca
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerTab === 'matrix'}
+              className={'view-tab' + (centerTab === 'matrix' ? ' active' : '')}
+              onClick={openMatrix}
+            >
+              <Icon name="columns" size={14} /> Síntese
+              {matrixStats.totalTagged > 0 && <em>{matrixStats.totalTagged}</em>}
+            </button>
+          </div>
+
+          {centerTab === 'library' ? (
+            <>
           <div className="center-head">
             <div className="view-title">
               <b>{heading}</b>
@@ -1505,7 +1616,7 @@ export default function App() {
                   )}
                   <button
                     type="button"
-                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); setModal('matrix'); }}
+                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); openMatrix(); }}
                   >
                     <Icon name="columns" size={13} /> Matriz de trechos{matrixStats.totalTagged ? ` (${matrixStats.totalTagged})` : ''}
                   </button>
@@ -1726,8 +1837,13 @@ export default function App() {
               );
             })}
           </div>
+            </>
+          ) : (
+            <MatrixView embedded items={library.items} onClose={() => setCenterTab('library')} onOpenExcerpt={openExcerpt} />
+          )}
         </section>
 
+        {centerTab === 'library' && (
         <ItemDetail
           item={selectedItem}
           resetToken={reloadNonce}
@@ -1753,6 +1869,7 @@ export default function App() {
             if (next) setSelectedId(next.id);
           }}
         />
+        )}
       </main>
 
       {selectedIds.size > 0 && (
@@ -1898,9 +2015,6 @@ export default function App() {
           onDisconnect={() => void disconnectGitHub()}
           onResetDemo={() => void resetDemo()}
         />
-      )}
-      {modal === 'matrix' && (
-        <MatrixView items={library.items} onClose={() => setModal(null)} onOpenExcerpt={openExcerpt} />
       )}
       {viewer && (() => {
         const vItem = library.items.find((it) => it.id === viewer.itemId);

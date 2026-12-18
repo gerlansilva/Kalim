@@ -62,9 +62,10 @@ interface ItemDetailProps {
   onEnrich: (item: Item) => Promise<void>;
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
+  onOpenAttachment: (item: Item, attachment: Attachment) => void;
 }
 
-export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRemoveAttachment }: ItemDetailProps) {
+export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRemoveAttachment, onOpenAttachment }: ItemDetailProps) {
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
   const [kwText, setKwText] = useState('');
@@ -74,8 +75,17 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
   const [enriching, setEnriching] = useState(false);
   const draftRef = useRef<Item | null>(draft);
   draftRef.current = draft;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
 
   useEffect(() => {
+    const current = draftRef.current;
+    // Se o usuário tem edições não salvas e o item só mudou por causa de marcações
+    // salvas no leitor de PDF, preserva o rascunho e sincroniza apenas as marcações.
+    if (item && current && current.id === item.id && dirtyRef.current) {
+      setDraft((d) => (d ? { ...d, annotations: item.annotations ?? [] } : d));
+      return;
+    }
     setDraft(item);
     draftRef.current = item;
     setAuthorsText(item ? authorsToText(item.authors) : '');
@@ -110,6 +120,7 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
       authors: textToAuthors(authorsText),
       keywords: textToKeywords(kwText),
       tags: textToKeywords(tagsText),
+      annotations: d.annotations ?? [],
       modified: nowIso(),
     };
   }
@@ -390,30 +401,48 @@ export function ItemDetail({ item, mode, busy, onSave, onEnrich, onDelete, onRem
             <h4>Anexos <em>{draft.attachments.length}</em></h4>
           </div>
           {draft.attachments.length === 0 ? (
-            <p className="hint">Nenhum PDF anexado. Use “Adicionar → PDF” para enviar um arquivo para <code>attachments/</code> no Drive.</p>
+            <p className="hint">Nenhum PDF anexado. Use “Adicionar → PDF” para enviar um arquivo para <code>attachments/</code> no Drive. Depois clique nele aqui para ler e marcar trechos.</p>
           ) : (
             <div className="att-list">
-              {draft.attachments.map((a) => (
-                <div className="att-row" key={a.id}>
-                  <Icon name="file" size={15} />
-                  <span className="att-name" title={a.name}>{a.name}</span>
-                  <span className="att-size">{formatBytes(a.size)}</span>
-                  {a.webViewLink ? (
-                    <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no Drive">
-                      <Icon name="external" size={14} />
-                    </a>
-                  ) : (
-                    <span className="att-local" title="Modo local: arquivo não enviado ao Drive">local</span>
-                  )}
-                  <button className="icon-btn danger" onClick={() => onRemoveAttachment(item, a)} title="Remover anexo" disabled={saving || enriching}>
-                    <Icon name="trash" size={14} />
-                  </button>
-                </div>
-              ))}
+              {draft.attachments.map((a) => {
+                const annCount = (draft.annotations ?? []).filter((x) => x.attachmentId === a.id).length;
+                const canOpen = Boolean(a.fileId);
+                return (
+                  <div className="att-row" key={a.id}>
+                    <Icon name="file" size={15} />
+                    {canOpen ? (
+                      <button className="att-name att-open" onClick={() => onOpenAttachment(item, a)} title="Abrir PDF e fazer marcações">
+                        {a.name}
+                      </button>
+                    ) : (
+                      <span className="att-name" title={a.name}>{a.name}</span>
+                    )}
+                    {annCount > 0 && (
+                      <span className="att-ann-count" title={`${annCount} marcação(ões)`}>{annCount}</span>
+                    )}
+                    <span className="att-size">{formatBytes(a.size)}</span>
+                    {canOpen ? (
+                      <button className="icon-btn" onClick={() => onOpenAttachment(item, a)} title="Abrir PDF e fazer marcações" aria-label={`Abrir PDF ${a.name}`}>
+                        <Icon name="book" size={14} />
+                      </button>
+                    ) : (
+                      <span className="att-local" title="Modo local sem os bytes do PDF: remova e envie novamente">sem arquivo</span>
+                    )}
+                    {a.webViewLink && (
+                      <a className="icon-btn" href={a.webViewLink} target="_blank" rel="noreferrer" title="Abrir no Drive">
+                        <Icon name="external" size={14} />
+                      </a>
+                    )}
+                    <button className="icon-btn danger" onClick={() => onRemoveAttachment(item, a)} title="Remover anexo" disabled={saving || enriching}>
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
-          {mode === 'demo' && draft.attachments.length > 0 && (
-            <p className="hint">Modo local: os anexos são apenas referências por nome; conecte o Drive para armazenar os PDFs.</p>
+          {draft.attachments.length > 0 && (
+            <p className="hint">Clique no nome do PDF para ler e fazer marcações (destaques e notas). No modo local os PDFs ficam no IndexedDB deste navegador; conectado ao Drive, ficam em <code>attachments/</code>.</p>
           )}
         </section>
       </div>

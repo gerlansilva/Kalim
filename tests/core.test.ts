@@ -494,9 +494,48 @@ describe('armazenamento local', () => {
       await demo.save(next);
       const again = await new DemoStorage().load();
       expect(again.items.some((i) => i.id === 'novo')).toBe(true);
-      demo.reset();
+      await demo.reset();
       const reset = await new DemoStorage().load();
       expect(reset.items.some((i) => i.id === 'novo')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('normaliza bibliotecas antigas adicionando annotations sem apagar dados', async () => {
+    const { normalizeLibrary } = await import('../src/lib/storage');
+    const legacy: any = {
+      version: 1,
+      revision: 2,
+      updatedAt: '2025-01-01T00:00:00.000Z',
+      items: [{ ...baseItem({ id: 'antigo' }), annotations: undefined }],
+    };
+    const lib = normalizeLibrary(legacy);
+    expect(lib.items[0].annotations).toEqual([]);
+    expect(lib.items[0].title).toContain('Bibliometric');
+    const withAnns = normalizeLibrary({
+      ...legacy,
+      items: [{ ...legacy.items[0], annotations: [{ id: 'a1', attachmentId: 'att1', page: 1, text: 'x', color: 'yellow', rects: [], created: '2025-01-01T00:00:00.000Z' }] }],
+    });
+    expect(withAnns.items[0].annotations).toHaveLength(1);
+  });
+
+  it('upload no modo local guarda o PDF no IndexedDB e falha com mensagem clara sem os bytes', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    const demo = new DemoStorage();
+    try {
+      const file = { name: 'artigo.pdf', size: 120, type: 'application/pdf' } as unknown as File;
+      const att = await demo.uploadPdf(file);
+      expect(att.local).toBe(true);
+      expect(att.name).toBe('artigo.pdf');
+      // Em ambiente Node não há IndexedDB: o anexo é criado, mas sem bytes para abrir.
+      expect(att.fileId).toBeUndefined();
+      await expect(demo.getAttachmentBlob(att)).rejects.toThrow(/bytes não estão armazenados/);
     } finally {
       vi.unstubAllGlobals();
     }

@@ -296,6 +296,7 @@ export function newItem(partial: Partial<Item> = {}): Item {
     referenceCount: null,
     tags: [],
     attachments: [],
+    annotations: [],
     created: ts,
     modified: ts,
     ...partial,

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Attachment, Item, Library, Settings } from './types';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Annotation, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
 import { Icon } from './components/Icon';
 import { ItemDetail } from './components/ItemDetail';
+
+// O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
+const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { forgetGoogleConsent, loadGis, requestDriveToken } from './lib/auth';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
@@ -99,6 +102,7 @@ export default function App() {
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
   const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
+  const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string } | null>(null);
   const [conflict, setConflict] = useState<{ next: Library } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -605,6 +609,40 @@ export default function App() {
     [commit, toast],
   );
 
+  /* --------------------------------- leitor de PDF --------------------------------- */
+
+  const openAttachment = useCallback((item: Item, attachment: Attachment) => {
+    setViewer({ itemId: item.id, attachmentId: attachment.id });
+  }, []);
+
+  const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
+    const adapter = storageRef.current;
+    if (!adapter) throw new Error('Armazenamento indisponível.');
+    return adapter.getAttachmentBlob(attachment);
+  }, []);
+
+  const saveAnnotations = useCallback(
+    async (itemId: string, attachmentId: string, nextForAttachment: Annotation[]) => {
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) =>
+          it.id === itemId
+            ? {
+                ...it,
+                annotations: [
+                  ...(it.annotations ?? []).filter((a) => a.attachmentId !== attachmentId),
+                  ...nextForAttachment,
+                ],
+                modified: nowIso(),
+              }
+            : it,
+        ),
+      }));
+      if (result === 'conflict') toast('info', 'Resolva o conflito para salvar as marcações.');
+    },
+    [commit, toast],
+  );
+
   /* --------------------------------- excluir --------------------------------- */
 
   const confirmDelete = useCallback(
@@ -630,7 +668,12 @@ export default function App() {
             ...lib,
             items: lib.items.map((it) =>
               it.id === item.id
-                ? { ...it, attachments: it.attachments.filter((a) => a.id !== attachment.id), modified: nowIso() }
+                ? {
+                    ...it,
+                    attachments: it.attachments.filter((a) => a.id !== attachment.id),
+                    annotations: (it.annotations ?? []).filter((a) => a.attachmentId !== attachment.id),
+                    modified: nowIso(),
+                  }
                 : it,
             ),
           }));
@@ -638,6 +681,8 @@ export default function App() {
         setDeleteTarget(null);
         if (result === 'ok') {
           if (kind === 'item' && selectedId === item.id) setSelectedId(null);
+          if (kind === 'item' && viewer?.itemId === item.id) setViewer(null);
+          if (kind === 'attachment' && attachment && viewer?.attachmentId === attachment.id) setViewer(null);
           const where =
             mode === 'drive' && toDelete.length
               ? permanent
@@ -655,7 +700,7 @@ export default function App() {
         setBusy(null);
       }
     },
-    [commit, deleteTarget, mode, selectedId, toast],
+    [commit, deleteTarget, mode, selectedId, toast, viewer],
   );
 
   /* --------------------------------- exportar --------------------------------- */
@@ -762,7 +807,7 @@ export default function App() {
 
   const resetDemo = useCallback(async () => {
     const demo = storageRef.current;
-    if (demo instanceof DemoStorage) demo.reset();
+    if (demo instanceof DemoStorage) await demo.reset();
     const fresh = await new DemoStorage().load();
     setLibraryBoth(fresh);
     setSelectedId(null);
@@ -1045,6 +1090,7 @@ export default function App() {
           onEnrich={handleSingleEnrich}
           onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
+          onOpenAttachment={openAttachment}
         />
       </main>
 
@@ -1082,6 +1128,28 @@ export default function App() {
           onResetDemo={() => void resetDemo()}
         />
       )}
+      {viewer && (() => {
+        const vItem = library.items.find((it) => it.id === viewer.itemId);
+        const vAtt = vItem?.attachments.find((a) => a.id === viewer.attachmentId);
+        if (!vItem || !vAtt) return null;
+        return (
+          <Suspense
+            fallback={
+              <div className="pdf-viewer">
+                <div className="pdf-status"><span className="spinner dark" /> Abrindo leitor de PDF…</div>
+              </div>
+            }
+          >
+            <PdfViewer
+              attachment={vAtt}
+              annotations={(vItem.annotations ?? []).filter((a) => a.attachmentId === vAtt.id)}
+              loadBlob={loadAttachmentBlob}
+              onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
+              onClose={() => setViewer(null)}
+            />
+          </Suspense>
+        );
+      })()}
       {deleteTarget && (
         <DeleteModal
           title={deleteTarget.kind === 'item' ? 'Excluir item da biblioteca e do Drive?' : 'Remover anexo do Google Drive?'}

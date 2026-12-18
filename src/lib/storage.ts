@@ -5,6 +5,8 @@ import { newItem, nowIso, uid } from './util';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const DEMO_KEY = 'litspace-drive-demo-v1';
+const DEMO_DB = 'litspace-drive-demo-files';
+const DEMO_STORE = 'pdfs';
 const SIMPLE_UPLOAD_LIMIT = 4.5 * 1024 * 1024;
 
 export interface SaveOptions {
@@ -19,6 +21,113 @@ export interface StorageAdapter {
   save(library: Library, opts?: SaveOptions): Promise<void>;
   uploadPdf(file: File): Promise<Attachment>;
   deleteAttachment(attachment: Attachment, permanent: boolean): Promise<void>;
+  /** Bytes do PDF para o leitor interno. */
+  getAttachmentBlob(attachment: Attachment): Promise<Blob>;
+}
+
+/** Garante campos adicionados depois (bibliotecas antigas no Drive/localStorage). */
+export function normalizeLibrary(lib: Library): Library {
+  return {
+    ...lib,
+    items: (lib.items ?? []).map((it) => ({
+      ...it,
+      annotations: Array.isArray(it.annotations) ? it.annotations : [],
+      attachments: Array.isArray(it.attachments) ? it.attachments : [],
+      tags: Array.isArray(it.tags) ? it.tags : [],
+      keywords: Array.isArray(it.keywords) ? it.keywords : [],
+      keywordsPlus: Array.isArray(it.keywordsPlus) ? it.keywordsPlus : [],
+      concepts: Array.isArray(it.concepts) ? it.concepts : [],
+      subjects: Array.isArray(it.subjects) ? it.subjects : [],
+      topics: Array.isArray(it.topics) ? it.topics : [],
+      references: Array.isArray(it.references) ? it.references : [],
+      referencedWorks: Array.isArray(it.referencedWorks) ? it.referencedWorks : [],
+      affiliations: Array.isArray(it.affiliations) ? it.affiliations : [],
+      institutions: Array.isArray(it.institutions) ? it.institutions : [],
+      countries: Array.isArray(it.countries) ? it.countries : [],
+    })),
+  };
+}
+
+/* --------------------- IndexedDB (PDFs no modo local) --------------------- */
+
+function idbOpen(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB indisponível neste ambiente.'));
+      return;
+    }
+    const req = indexedDB.open(DEMO_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DEMO_STORE)) db.createObjectStore(DEMO_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Falha ao abrir o armazenamento local de PDFs.'));
+  });
+}
+
+async function idbPut(key: string, value: Blob): Promise<void> {
+  const db = await idbOpen();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DEMO_STORE, 'readwrite');
+      tx.objectStore(DEMO_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar o PDF localmente.'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function idbGet(key: string): Promise<Blob | undefined> {
+  const db = await idbOpen();
+  try {
+    return await new Promise<Blob | undefined>((resolve, reject) => {
+      const tx = db.transaction(DEMO_STORE, 'readonly');
+      const req = tx.objectStore(DEMO_STORE).get(key);
+      req.onsuccess = () => resolve(req.result as Blob | undefined);
+      req.onerror = () => reject(req.error ?? new Error('Falha ao ler o PDF local.'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function idbDelete(key: string): Promise<void> {
+  try {
+    const db = await idbOpen();
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(DEMO_STORE, 'readwrite');
+        tx.objectStore(DEMO_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } finally {
+      db.close();
+    }
+  } catch {
+    // ignora
+  }
+}
+
+async function idbClear(): Promise<void> {
+  try {
+    const db = await idbOpen();
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(DEMO_STORE, 'readwrite');
+        tx.objectStore(DEMO_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } finally {
+      db.close();
+    }
+  } catch {
+    // ignora
+  }
 }
 
 export function emptyLibrary(): Library {
@@ -123,7 +232,11 @@ export class DemoStorage implements StorageAdapter {
       const raw = localStorage.getItem(DEMO_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (isValidLibrary(parsed)) return parsed;
+        if (isValidLibrary(parsed)) {
+          const lib = normalizeLibrary(parsed);
+          localStorage.setItem(DEMO_KEY, JSON.stringify(lib));
+          return lib;
+        }
       }
     } catch {
       // ignora e recria
@@ -138,15 +251,44 @@ export class DemoStorage implements StorageAdapter {
   }
 
   async uploadPdf(file: File): Promise<Attachment> {
-    return { id: uid(), name: file.name, size: file.size, mimeType: file.type || 'application/pdf', local: true };
+    const id = uid();
+    let stored = true;
+    try {
+      await idbPut(id, file);
+    } catch {
+      stored = false;
+    }
+    return {
+      id,
+      name: file.name,
+      size: file.size,
+      mimeType: file.type || 'application/pdf',
+      local: true,
+      // Se o IndexedDB não estiver disponível, o PDF não poderá ser aberto aqui.
+      fileId: stored ? `local:${id}` : undefined,
+    };
   }
 
-  async deleteAttachment(): Promise<void> {
-    // No modo local o anexo só existe no manifesto.
+  async deleteAttachment(attachment: Attachment): Promise<void> {
+    await idbDelete(attachment.id);
   }
 
-  reset(): void {
+  async getAttachmentBlob(attachment: Attachment): Promise<Blob> {
+    let blob: Blob | undefined;
+    try {
+      blob = await idbGet(attachment.id);
+    } catch {
+      blob = undefined;
+    }
+    if (!blob) {
+      throw new Error('Este PDF está registrado no modo local, mas os bytes não estão armazenados neste navegador. Remova o anexo e envie o PDF novamente.');
+    }
+    return blob;
+  }
+
+  async reset(): Promise<void> {
     localStorage.removeItem(DEMO_KEY);
+    await idbClear();
   }
 }
 
@@ -245,7 +387,7 @@ export class DriveStorage implements StorageAdapter {
         throw new Error('library.json no Drive está corrompido (JSON inválido).');
       }
       if (!isValidLibrary(parsed)) throw new Error('library.json no Drive não está no formato esperado.');
-      storage.loadedLibrary = parsed;
+      storage.loadedLibrary = normalizeLibrary(parsed);
       const meta = await storage.fetchMeta(storage.libraryFileId);
       storage.modifiedTime = meta.modifiedTime || '';
     } else {
@@ -369,8 +511,8 @@ export class DriveStorage implements StorageAdapter {
     if (!isValidLibrary(parsed)) throw new Error('library.json no Drive não está no formato esperado.');
     const meta = await this.fetchMeta(this.libraryFileId);
     this.modifiedTime = meta.modifiedTime || '';
-    this.loadedLibrary = parsed;
-    return parsed;
+    this.loadedLibrary = normalizeLibrary(parsed);
+    return this.loadedLibrary;
   }
 
   async uploadPdf(file: File): Promise<Attachment> {
@@ -407,6 +549,13 @@ export class DriveStorage implements StorageAdapter {
         throw new Error(`O Drive não permitiu mover "${attachment.name}" para a lixeira (HTTP ${res.status}).`);
       }
     }
+  }
+
+  async getAttachmentBlob(attachment: Attachment): Promise<Blob> {
+    if (!attachment.fileId) throw new Error('Anexo sem arquivo no Drive.');
+    const res = await this.authed(`${DRIVE_API}/${attachment.fileId}?alt=media`);
+    if (!res.ok) throw new Error(`Não foi possível baixar "${attachment.name}" do Drive (HTTP ${res.status}).`);
+    return res.blob();
   }
 }
 

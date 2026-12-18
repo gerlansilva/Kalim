@@ -31,7 +31,8 @@ Aplicação web estática (React + Vite), sem backend e sem segredo de cliente: 
   - **JSON (LitSpace)** — `litspace-library-v1`, com referências, obras referenciadas, conceitos, OA e links dos PDFs;
   - **BibTeX**, **RIS** e **CSL JSON** — para reimportar no Zotero/Litmaps.
 - **Conflitos de edição:** antes de salvar, o app compara o `modifiedTime` remoto do `library.json`. Se outro dispositivo/aba salvou antes, aparece um modal para **recarregar do Drive** ou **sobrescrever**.
-- **Modo local (demonstração):** sem Client ID configurado, o app funciona com uma biblioteca de exemplo salva no `localStorage` — inclui busca, enriquecimento, PDF (só registra nome/tamanho) e exportação. Nada é enviado ao Drive.
+- **Leitor de PDF com marcações:** clique no nome de um anexo para abrir o PDF dentro do app (pdf.js). Selecione um trecho para **destacar, sublinhar ou tachar** (5 cores), clique numa marcação para ir à página e adicione **notas**. As marcações ficam no `item.annotations` do `library.json`, então acompanham a biblioteca no Drive e aparecem na contagem de cada anexo. O leitor tem navegação por página, zoom, ajuste à tela, atalhos (←/→ e Esc) e, conectado ao Drive, atalho para abrir o arquivo no Google Drive. A ideia de estilos de marcação foi inspirada no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
+- **Modo local (demonstração):** sem Client ID configurado, o app funciona com uma biblioteca de exemplo salva no `localStorage` — inclui busca, enriquecimento, PDF e exportação. Nada é enviado ao Drive; no modo local os PDFs enviados ficam no IndexedDB do navegador (chave `litspace-drive-demo-files`), e “Restaurar biblioteca de exemplo” também limpa esses arquivos.
 
 ## Validação com o SpaceCite
 
@@ -112,11 +113,12 @@ src/
     bibtex.ts / ris.ts / csl.ts   parsers e exporters Zotero-compatíveis
     importers.ts          detecção de formato, deduplicação
     exporters.ts          CSV Scopus/LitSpace, JSON LitSpace e utilitários de download
-    pdf.ts                extração de texto/DOI com pdf.js
+    pdf.ts / pdfjs.ts     extração de texto/DOI e configuração do worker do pdf.js
     util.ts               normalização de DOI, autores, anos, HTML, entidades etc.
   components/
     AddModal.tsx          DOI, título, PDF, importar Zotero
     ItemDetail.tsx        edição, metadados enriquecidos, anexos, exclusão
+    PdfViewer.tsx         leitor de PDF com destaque, sublinhado, tachado e notas
     Modals.tsx            excluir, exportar, configurações, conflito
 tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento local
 ```
@@ -131,7 +133,7 @@ LitSpace Drive/
     └── ...
 ```
 
-O `library.json` guarda também o que foi enriquecido (`enrichedAt`, `enrichmentSources`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `concepts`, `affiliations`, `countries`, `openAccess`, `citedByCount`). No modo local tudo isso fica em `localStorage` na chave `litspace-drive-demo-v1`.
+O `library.json` guarda também o que foi enriquecido (`enrichedAt`, `enrichmentSources`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `concepts`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações dos PDFs (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados de 0 a 1). No modo local tudo isso fica em `localStorage` na chave `litspace-drive-demo-v1`, e os bytes dos PDFs ficam no IndexedDB `litspace-drive-demo-files`. Bibliotecas antigas sem `annotations` são normalizadas ao carregar.
 
 ### Como as referências citadas são obtidas
 
@@ -145,8 +147,10 @@ O `library.json` guarda também o que foi enriquecido (`enrichedAt`, `enrichment
 - O `drive.file` não acessa arquivos que já estavam no Drive sem serem criados pelo app.
 - Contagem de citações, referências e conceitos dependem da cobertura do OpenAlex/Crossref e podem variar em relação à Scopus/WoS.
 - Referências via OpenAlex são limitadas pelo parâmetro `Máx. referências`; a formatação usa o primeiro autor, título, fonte, ano, volume e páginas.
-- Sem gerenciamento de coleções hierárquicas, anotações em PDF ou sincronização bidirecional com o Zotero desktop (o fluxo é importar/exportar).
-- A busca é feita sobre o `library.json` local em memória, não no conteúdo dos PDFs.
+- Sem gerenciamento de coleções hierárquicas ou sincronização bidirecional com o Zotero desktop (o fluxo é importar/exportar). O Zotero não importa as marcações do PDF feitas aqui; elas ficam no `library.json` e no JSON do LitSpace.
+- As marcações são posicionadas por coordenadas normalizadas por página; PDFs com rotação de página incomum podem desalinhar o realce.
+- A busca é feita sobre o `library.json` local em memória, não no conteúdo dos PDFs nem das marcações.
+- O leitor não pesquisa texto dentro do PDF, não traduz e não desenha formas (o Cite desktop tem esses recursos); aqui o foco é destacar/sublinhar/tachar e anotar.
 - O upload resumable depende de o navegador expor o cabeçalho `Location`; se não expuser, o app pede um PDF menor que 4,5 MB.
 - O token do Google fica só na memória da aba (não é persistido); após recarregar, reconecte-se.
 - Crossref/OpenAlex são chamados direto do navegador; para uso intenso, configure o e-mail no *polite pool* em Configurações.

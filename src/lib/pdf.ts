@@ -1,8 +1,5 @@
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { pdfjs } from './pdfjs';
 import { extractDoisFromText } from './util';
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface PdfInfo {
   doi?: string;

@@ -37,6 +37,31 @@ export interface OpenAccessInfo {
   pdfUrl?: string;
 }
 
+export type AnnotationColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+export type AnnotationStyle = 'highlight' | 'underline' | 'strikethrough';
+
+export interface AnnotationRect {
+  /** Coordenadas normalizadas (0..1) em relação à largura/altura da página. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Annotation {
+  id: string;
+  attachmentId: string;
+  page: number;
+  text: string;
+  note?: string;
+  color: AnnotationColor;
+  /** Como o trecho é marcado; ausente = 'highlight' (bibliotecas antigas). */
+  style?: AnnotationStyle;
+  rects: AnnotationRect[];
+  created: string;
+  modified?: string;
+}
+
 export interface Item {
   id: string;
   itemType: ItemType;
@@ -82,6 +107,8 @@ export interface Item {
   collections?: string[];
 
   attachments: Attachment[];
+  /** Marcações (destaques e notas) feitas nos PDFs anexados. */
+  annotations?: Annotation[];
 
   enrichedAt?: string;
   enrichmentSources?: string[];

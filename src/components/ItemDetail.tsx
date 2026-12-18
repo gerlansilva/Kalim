@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Attachment, Item, ItemType, ReadingStatus } from '../types';
 import {
   cleanText,
+  countryName,
   formatAuthorFull,
   formatBytes,
   itemTypeLabel,
@@ -83,7 +84,7 @@ interface ItemDetailProps {
   onEnrich: (item: Item) => Promise<void>;
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
-  onOpenAttachment: (item: Item, attachment: Attachment) => void;
+  onOpenAttachment: (item: Item, attachment: Attachment, page?: number) => void;
   onOpenAddPdf: () => void;
   onBack?: () => void;
   folders?: string[];
@@ -384,12 +385,13 @@ export function ItemDetail({
                       key={a.id}
                       type="button"
                       className={'excerpt sw-' + a.color}
-                      onClick={() => att && onOpenAttachment(item, att)}
-                      title="Abrir PDF"
+                      onClick={() => att && onOpenAttachment(item, att, a.page)}
+                      title={`Abrir PDF na página ${a.page}`}
                     >
                       <span className="excerpt-page">p. {a.page}</span>
                       <span className="excerpt-text">“{a.text}”</span>
                       {a.note && <span className="excerpt-note">{a.note}</span>}
+                      {a.tag && <span className={'excerpt-tag tag-c' + tagColorIndex(a.tag)}>{a.tag}</span>}
                     </button>
                   );
                 })}
@@ -542,10 +544,10 @@ export function ItemDetail({
               <div className="kv"><b>Tópicos</b><span>{draft.topics!.join(' · ')}</span></div>
             )}
             {(draft.countries?.length ?? 0) > 0 && (
-              <div className="kv"><b>Países</b><span>{draft.countries!.join(' · ')}</span></div>
+              <div className="kv"><b>Países</b><span>{uniqueStrings(draft.countries!.map(countryName).filter(Boolean)).join(' · ')}</span></div>
             )}
             {(draft.institutions?.length ?? 0) > 0 && (
-              <div className="kv"><b>Instituições</b><span>{draft.institutions!.join('; ')}</span></div>
+              <div className="kv"><b>IES</b><span>{draft.institutions!.join('; ')}</span></div>
             )}
             {(draft.affiliations?.length ?? 0) > 0 && (
               <details className="sub-det">

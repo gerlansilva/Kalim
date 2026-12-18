@@ -20,7 +20,8 @@ Aplicação web estática (React + Vite), sem backend: toda a comunicação com 
   - **JSON (LitSpace)** — `litspace-library-v1`;
   - **BibTeX**, **RIS** e **CSL JSON**.
 - **Revisão de literatura e fichamento:** status de leitura (**A ler / Lendo / Lido**), fichamento estruturado (pergunta, método, resultados, limitações), notas livres, tags e **pastas** por projeto/capítulo; trechos marcados no PDF aparecem no fichamento. O visual enxuto é inspirado no Zotero e no Paperpile: barra superior mínima, rail de leitura/filtros/pastas/tags, lista densa de referências e painel de detalhe com métricas, fichamento, bibliometria e anexos.
-- **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
+- **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). Ao lado do PDF há uma **ficha discreta do artigo** (ano, autor, periódico, IES, país, citações, referências, acesso e DOI, cada campo separado) e as marcações. As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
+- **Matriz de síntese por tags:** cada marcação pode receber uma **tag de coluna** (ex.: método, achados, lacuna). Tags iguais se somam na mesma coluna em todos os PDFs lidos; a matriz cruza artigos (linhas) × tags (colunas), abre o PDF na página do trecho clicado e exporta em CSV/Markdown. Acesse por **Síntese → Matriz de trechos** (ou pelo menu ⋯).
 - **Modo local (demonstração):** sem conectar o GitHub, a biblioteca fica no `localStorage` e os PDFs no IndexedDB (`litspace-drive-demo-files`). “Restaurar exemplos” limpa ambos.
 
 ## Conectar o GitHub
@@ -73,11 +74,13 @@ src/
     importers.ts          detecção de formato, deduplicação
     exporters.ts          CSV Scopus/LitSpace, JSON LitSpace e downloads
     pdf.ts / pdfjs.ts     extração de texto/DOI e configuração do worker do pdf.js
-    util.ts               normalização de DOI, autores, anos, HTML etc.
+    matrix.ts             matriz de síntese (artigos × tags de marcações) e exportação CSV/Markdown
+    util.ts               normalização de DOI, autores, anos, países, HTML etc.
   components/
     AddModal.tsx          DOI, título, PDF, importar Zotero
     ItemDetail.tsx        edição, metadados enriquecidos, anexos, exclusão
-    PdfViewer.tsx         leitor de PDF com marcações e notas
+    PdfViewer.tsx         leitor de PDF, ficha do artigo e marcações com tags
+    MatrixView.tsx        matriz de síntese (colunas por tag, linhas por artigo)
     Modals.tsx            excluir, exportar, configurações, conflito
 tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento
 ```
@@ -92,7 +95,7 @@ tests/core.test.ts        testes de parsers, exportação, enriquecimento e arma
     └── ...
 ```
 
-`library.json` guarda também status de leitura (`readingStatus`), fichamento (`review`), pastas (`collections`) e o enriquecimento (`enrichedAt`, `enrichmentSources`, `abstractSource`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações (`annotations`: `attachmentId`, `page`, `text`, `note`, `color`, `style`, `rects` normalizados). Bibliotecas antigas sem `annotations` são normalizadas ao carregar. O `Attachment` guarda `repoPath` (caminho do PDF no repositório), `fileId` (sha do blob) e `webViewLink`.
+`library.json` guarda também status de leitura (`readingStatus`), fichamento (`review`), pastas (`collections`) e o enriquecimento (`enrichedAt`, `enrichmentSources`, `abstractSource`, `openAlexId`, `referencedWorks`, `references`, `keywordsPlus`, `affiliations`, `countries`, `openAccess`, `citedByCount`) e as marcações (`annotations`: `attachmentId`, `page`, `text`, `note`, `tag`, `color`, `style`, `rects` normalizados). Bibliotecas antigas sem `annotations` são normalizadas ao carregar. O `Attachment` guarda `repoPath` (caminho do PDF no repositório), `fileId` (sha do blob) e `webViewLink`.
 
 ### Como as referências citadas são obtidas
 

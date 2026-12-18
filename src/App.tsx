@@ -7,7 +7,9 @@ import { ItemDetail } from './components/ItemDetail';
 
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
 const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
+import { MatrixView } from './components/MatrixView';
 import { ConflictModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
+import { buildMatrix, collectAnnotationTags } from './lib/matrix';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
   EXPORT_LABELS,
@@ -33,6 +35,7 @@ import {
 } from './lib/util';
 
 const SETTINGS_KEY = 'lsd_settings_v1';
+const AUTOCONNECT_KEY = 'lsd_autoconnect_v1';
 
 function loadSettings(): Settings {
   const defaults: Settings = {
@@ -107,7 +110,7 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const [modal, setModal] = useState<'add' | 'export' | 'settings' | null>(null);
+  const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'matrix' | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
@@ -115,7 +118,7 @@ export default function App() {
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
   const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
-  const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string } | null>(null);
+  const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string; page?: number } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [conflict, setConflict] = useState<{ next: Library } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -133,19 +136,55 @@ export default function App() {
 
   /* ------------------------------- inicialização ------------------------------- */
 
+  const autoTriedRef = useRef(false);
+
   useEffect(() => {
     let cancelled = false;
     const demo = new DemoStorage();
     storageRef.current = demo;
-    demo.load().then((lib) => {
+    demo.load().then(async (lib) => {
       if (cancelled) return;
       setLibraryBoth(lib);
       setReady(true);
+      if (autoTriedRef.current) return;
+      autoTriedRef.current = true;
+      let auto = false;
+      try {
+        auto = localStorage.getItem(AUTOCONNECT_KEY) === '1';
+      } catch {
+        auto = false;
+      }
+      const s = settingsRef.current;
+      if (!auto || !s.githubToken.trim() || !s.githubOwner.trim() || !s.githubRepo.trim()) return;
+      setConnecting(true);
+      try {
+        const adapter = await GitHubStorage.connect({
+          token: s.githubToken,
+          owner: s.githubOwner.trim(),
+          repo: s.githubRepo.trim(),
+          branch: s.githubBranch,
+          basePath: s.githubPath,
+        });
+        if (cancelled) return;
+        storageRef.current = adapter;
+        setRepoUrl(adapter.libraryUrl || '');
+        setMode('github');
+        setLibraryBoth(adapter.loadedLibrary);
+        setSelectedId(null);
+        setFilter('all');
+        setQuery('');
+      } catch (e) {
+        if (!cancelled) {
+          toast('error', `Não foi possível reconectar ao GitHub: ${e instanceof Error ? e.message : 'erro desconhecido'}`);
+        }
+      } finally {
+        if (!cancelled) setConnecting(false);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [setLibraryBoth]);
+  }, [setLibraryBoth, toast]);
 
   /* --------------------------------- commits --------------------------------- */
 
@@ -229,6 +268,11 @@ export default function App() {
         basePath: s.githubPath,
       });
       storageRef.current = adapter;
+      try {
+        localStorage.setItem(AUTOCONNECT_KEY, '1');
+      } catch {
+        // ignora
+      }
       setRepoUrl(adapter.libraryUrl || '');
       setMode('github');
       setLibraryBoth(adapter.loadedLibrary);
@@ -246,6 +290,11 @@ export default function App() {
 
   const disconnectGitHub = useCallback(async () => {
     const demo = new DemoStorage();
+    try {
+      localStorage.removeItem(AUTOCONNECT_KEY);
+    } catch {
+      // ignora
+    }
     const lib = await demo.load();
     storageRef.current = demo;
     setMode('demo');
@@ -655,8 +704,13 @@ export default function App() {
 
   /* --------------------------------- leitor de PDF --------------------------------- */
 
-  const openAttachment = useCallback((item: Item, attachment: Attachment) => {
-    setViewer({ itemId: item.id, attachmentId: attachment.id });
+  const openAttachment = useCallback((item: Item, attachment: Attachment, page?: number) => {
+    setViewer({ itemId: item.id, attachmentId: attachment.id, page });
+  }, []);
+
+  const openExcerpt = useCallback((itemId: string, attachmentId: string, page: number) => {
+    setModal(null);
+    setViewer({ itemId, attachmentId, page });
   }, []);
 
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
@@ -827,6 +881,9 @@ export default function App() {
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
   }, [library]);
 
+  const annotationTags = useMemo(() => collectAnnotationTags(library.items), [library]);
+  const matrixStats = useMemo(() => buildMatrix(library.items), [library]);
+
   const selectedItem = useMemo(
     () => (selectedId ? library.items.find((it) => it.id === selectedId) ?? null : null),
     [library, selectedId],
@@ -933,7 +990,7 @@ export default function App() {
               aria-haspopup="menu"
             >
               <i className={'dot ' + (mode === 'github' ? 'green' : 'ochre')} />
-              {mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Local'}
+              <span className="tb-mode-text">{mode === 'github' ? `${settings.githubOwner}/${settings.githubRepo}` : 'Local'}</span>
               <Icon name="chevron" size={12} />
             </button>
             {stateOpen && (
@@ -1002,6 +1059,22 @@ export default function App() {
                   <em>{counts[id]}</em>
                 </button>
               ))}
+            </nav>
+          </div>
+
+          <div className="side-group">
+            <h3>Síntese</h3>
+            <nav className="side-nav">
+              <button
+                type="button"
+                className="side-item side-matrix"
+                onClick={() => setModal('matrix')}
+                title="Matriz de trechos: colunas por tag, linhas por artigo"
+              >
+                <Icon name="columns" size={15} />
+                <span>Matriz de trechos</span>
+                <em>{matrixStats.totalTagged}</em>
+              </button>
             </nav>
           </div>
 
@@ -1093,6 +1166,12 @@ export default function App() {
                       <Icon name="refresh" size={13} /> Recarregar do GitHub
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); setModal('matrix'); }}
+                  >
+                    <Icon name="columns" size={13} /> Matriz de trechos{matrixStats.totalTagged ? ` (${matrixStats.totalTagged})` : ''}
+                  </button>
                 </div>
               </details>
             </div>
@@ -1343,6 +1422,9 @@ export default function App() {
           onResetDemo={() => void resetDemo()}
         />
       )}
+      {modal === 'matrix' && (
+        <MatrixView items={library.items} onClose={() => setModal(null)} onOpenExcerpt={openExcerpt} />
+      )}
       {viewer && (() => {
         const vItem = library.items.find((it) => it.id === viewer.itemId);
         const vAtt = vItem?.attachments.find((a) => a.id === viewer.attachmentId);
@@ -1356,8 +1438,11 @@ export default function App() {
             }
           >
             <PdfViewer
+              item={vItem}
               attachment={vAtt}
               annotations={(vItem.annotations ?? []).filter((a) => a.attachmentId === vAtt.id)}
+              knownTags={annotationTags}
+              initialPage={viewer.page}
               loadBlob={loadAttachmentBlob}
               onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
               onClose={() => setViewer(null)}

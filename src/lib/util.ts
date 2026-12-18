@@ -358,6 +358,32 @@ export function formatDateShort(iso?: string): string {
 }
 
 
+let regionDisplay: Intl.DisplayNames | null | undefined;
+
+/** Nome do país em pt-BR a partir do código ISO alpha-2 (ex.: "PE" → "Peru"). */
+export function countryName(code: string): string {
+  const raw = String(code || '').trim();
+  if (!raw) return '';
+  if (regionDisplay === undefined) {
+    try {
+      regionDisplay = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+        ? new Intl.DisplayNames(['pt-BR'], { type: 'region' })
+        : null;
+    } catch {
+      regionDisplay = null;
+    }
+  }
+  if (regionDisplay && /^[A-Za-z]{2}$/.test(raw)) {
+    try {
+      const out = regionDisplay.of(raw.toUpperCase());
+      if (out && out.toUpperCase() !== raw.toUpperCase()) return out;
+    } catch {
+      // código desconhecido: devolve como veio
+    }
+  }
+  return raw;
+}
+
 /** Índice de cor estável (0..5) para labels/tags na interface. */
 export function tagColorIndex(label: string): number {
   let h = 0;

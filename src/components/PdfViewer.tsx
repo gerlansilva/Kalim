@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pdfjs } from '../lib/pdfjs';
-import { nowIso, uid } from '../lib/util';
-import type { Annotation, AnnotationColor, AnnotationRect, AnnotationStyle, Attachment } from '../types';
+import { canonicalTag } from '../lib/matrix';
+import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, tagColorIndex, uid, uniqueStrings } from '../lib/util';
+import type { Annotation, AnnotationColor, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
 import { Icon } from './Icon';
 
 const COLORS: Array<{ id: AnnotationColor; label: string; swatch: string }> = [
@@ -22,8 +23,13 @@ const MIN_SCALE = 0.4;
 const MAX_SCALE = 4;
 
 interface PdfViewerProps {
+  item: Item;
   attachment: Attachment;
   annotations: Annotation[];
+  /** Tags já usadas em marcações da biblioteca (para reaproveitar a mesma coluna). */
+  knownTags: string[];
+  /** Página inicial ao abrir (ex.: clique num trecho da matriz). */
+  initialPage?: number;
   loadBlob: (attachment: Attachment) => Promise<Blob>;
   onChange: (next: Annotation[]) => void;
   onClose: () => void;
@@ -78,21 +84,41 @@ function mergeRects(rects: AnnotationRect[]): AnnotationRect[] {
 function AnnotationCard({
   ann,
   active,
+  knownTags,
   onJump,
   onUpdate,
   onDelete,
 }: {
   ann: Annotation;
   active: boolean;
+  knownTags: string[];
   onJump: () => void;
   onUpdate: (patch: Partial<Annotation>) => void;
   onDelete: () => void;
 }) {
   const [note, setNote] = useState(ann.note ?? '');
+  const [tag, setTag] = useState(ann.tag ?? '');
+  const savedTagRef = useRef(ann.tag ?? '');
   useEffect(() => {
     setNote(ann.note ?? '');
   }, [ann.id, ann.note]);
+  useEffect(() => {
+    setTag(ann.tag ?? '');
+    savedTagRef.current = ann.tag ?? '';
+  }, [ann.id, ann.tag]);
   const dirty = note !== (ann.note ?? '');
+  const trimmedTag = tag.replace(/\s+/g, ' ').trim();
+
+  function commitTag(raw: string) {
+    const next = canonicalTag(raw, knownTags) ?? '';
+    if (next === savedTagRef.current) {
+      if (raw !== next) setTag(next);
+      return;
+    }
+    savedTagRef.current = next;
+    setTag(next);
+    onUpdate({ tag: next || undefined });
+  }
 
   return (
     <div className={'ann-card' + (active ? ' active' : '')} id={`ann-card-${ann.id}`}>
@@ -107,6 +133,27 @@ function AnnotationCard({
         </button>
       </div>
       <blockquote className="ann-text" title={ann.text}>{ann.text}</blockquote>
+      <div className="ann-tag-row">
+        <i className={'tag-dot' + (trimmedTag ? ' tag-c' + tagColorIndex(trimmedTag) : '')} aria-hidden="true" />
+        <input
+          className="ann-tag"
+          id={`ann-tag-${ann.id}`}
+          list="ann-tag-options"
+          value={tag}
+          maxLength={40}
+          placeholder="Tag da coluna (ex.: método, lacuna…)"
+          aria-label="Tag da coluna na matriz de síntese"
+          onChange={(e) => setTag(e.target.value)}
+          onBlur={(e) => commitTag(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitTag(e.currentTarget.value);
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      </div>
       <textarea
         className="ann-note"
         rows={2}
@@ -130,7 +177,79 @@ function AnnotationCard({
   );
 }
 
-export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose }: PdfViewerProps) {
+function openAccessLabel(item: Item): string {
+  const oa = item.openAccess;
+  if (!oa) return '—';
+  if (!oa.isOa) return 'Não';
+  return oa.status ? oa.status.toUpperCase() : 'Sim';
+}
+
+/** Painel discreto da ficha do artigo ao lado do PDF: cada campo separado. */
+function PdfMetaPanel({ item }: { item: Item }) {
+  const inst = item.institutions ?? [];
+  const aff = item.affiliations ?? [];
+  const countries = uniqueStrings((item.countries ?? []).map(countryName).filter(Boolean));
+  const authorsFull = item.authors.map((a) => formatAuthorFull(a)).join('; ');
+  const iesText = inst.length
+    ? inst.slice(0, 2).join(' · ') + (inst.length > 2 ? ` +${inst.length - 2}` : '')
+    : '—';
+  const iesTitle = inst.length ? inst.join('\n') : aff.length ? aff.join('\n') : undefined;
+  const refs = item.referenceCount ?? (item.references?.length || null);
+  const fmt = (n: number | null | undefined) => (n != null ? n.toLocaleString('pt-BR') : '—');
+
+  return (
+    <details className="pdf-ficha" open>
+      <summary>
+        <span>Ficha do artigo</span>
+        <em>{item.year ?? '—'}{item.source ? ` · ${item.source}` : ''}</em>
+      </summary>
+      <dl className="pdf-fields">
+        <div>
+          <dt>Ano</dt>
+          <dd>{item.year ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Citações</dt>
+          <dd>{fmt(item.citedByCount)}</dd>
+        </div>
+        <div className="wide">
+          <dt>Autor</dt>
+          <dd className="clamp" title={authorsFull || undefined}>{authorsFull || '—'}</dd>
+        </div>
+        <div>
+          <dt>Periódico</dt>
+          <dd className="clamp" title={item.source || undefined}>{item.source || '—'}</dd>
+        </div>
+        <div>
+          <dt>Acesso</dt>
+          <dd>{openAccessLabel(item)}</dd>
+        </div>
+        <div className="wide">
+          <dt>IES</dt>
+          <dd className="clamp" title={iesTitle}>{iesText}</dd>
+        </div>
+        <div>
+          <dt>País</dt>
+          <dd>{countries.length ? countries.join(' · ') : '—'}</dd>
+        </div>
+        <div>
+          <dt>Referências</dt>
+          <dd>{fmt(refs)}</dd>
+        </div>
+        {item.doi && (
+          <div className="wide">
+            <dt>DOI</dt>
+            <dd>
+              <a href={`https://doi.org/${item.doi}`} target="_blank" rel="noreferrer" title="Abrir no doi.org">{item.doi}</a>
+            </dd>
+          </div>
+        )}
+      </dl>
+    </details>
+  );
+}
+
+export function PdfViewer({ item, attachment, annotations, knownTags, initialPage, loadBlob, onChange, onClose }: PdfViewerProps) {
   const [doc, setDoc] = useState<any | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(1);
@@ -210,6 +329,11 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
         const vp = first.getViewport({ scale: 1 });
         setBase({ w: vp.width, h: vp.height });
         setNumPages(d.numPages);
+        if (initialPage && initialPage > 1) {
+          const start = clamp(Math.round(initialPage), 1, d.numPages);
+          setPageNum(start);
+          setPageInput(String(start));
+        }
         setDoc(d);
         setLoading(false);
       } catch (e) {
@@ -462,6 +586,13 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
     () => [...annotations].sort((a, b) => a.page - b.page || a.created.localeCompare(b.created)),
     [annotations],
   );
+  const tagOptions = useMemo(
+    () =>
+      uniqueStrings([...knownTags, ...annotations.map((a) => a.tag || '')].map((t) => t.trim()).filter(Boolean)).sort((a, b) =>
+        a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
+      ),
+    [knownTags, annotations],
+  );
 
   const jumpTo = useCallback(
     (ann: Annotation) => {
@@ -594,13 +725,14 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
         </div>
 
         <aside className="pdf-side">
+          <PdfMetaPanel item={item} />
           <div className="pdf-side-head">
             <strong>Marcações</strong>
             <span className="count-pill">{annotations.length}</span>
           </div>
           <p className="pdf-side-hint">
-            Selecione um trecho no PDF para destacar, sublinhar ou tachar. Clique numa marcação para ir até a página; adicione uma nota e salve.
-            As marcações ficam no <code>library.json</code> junto do item.
+            Selecione um trecho para marcar. Dê uma tag ao card para alimentar a coluna da matriz de síntese; clique numa marcação
+            para ir até a página.
           </p>
           {sortedAnnotations.length === 0 ? (
             <p className="pdf-side-empty">Nenhuma marcação neste PDF ainda.</p>
@@ -611,6 +743,7 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
                   key={ann.id}
                   ann={ann}
                   active={activeId === ann.id}
+                  knownTags={tagOptions}
                   onJump={() => jumpTo(ann)}
                   onUpdate={(patch) => updateAnnotation(ann.id, patch)}
                   onDelete={() => deleteAnnotation(ann.id)}
@@ -618,6 +751,11 @@ export function PdfViewer({ attachment, annotations, loadBlob, onChange, onClose
               ))}
             </div>
           )}
+          <datalist id="ann-tag-options">
+            {tagOptions.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
         </aside>
       </div>
     </div>

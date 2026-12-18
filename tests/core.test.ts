@@ -8,8 +8,10 @@ import { enrichItem, mergeEnriched } from '../src/lib/enrich';
 import { detectFormat, findDuplicate, parseImportText } from '../src/lib/importers';
 import { DemoStorage, GitHubStorage, base64ToBytes, bytesToBase64, normalizeRepoPath, seedLibrary } from '../src/lib/storage';
 import { ConflictError } from '../src/types';
+import { buildMatrix, canonicalTag, collectAnnotationTags, matrixToCsv, matrixToMarkdown } from '../src/lib/matrix';
 import {
   abstractFromInvertedIndex,
+  countryName,
   extractDoisFromText,
   formatAuthorScopus,
   normalizeDoi,
@@ -17,7 +19,7 @@ import {
   stripHtml,
   titleSimilarity,
 } from '../src/lib/util';
-import type { Item } from '../src/types';
+import type { Annotation, Item } from '../src/types';
 
 function baseItem(partial: Partial<Item> = {}): Item {
   return {
@@ -730,5 +732,93 @@ describe('GitHubStorage', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('matriz de síntese (tags de marcações)', () => {
+  const ann = (id: string, page: number, text: string, extra: Partial<Annotation> = {}): Annotation => ({
+    id,
+    attachmentId: 'a1',
+    page,
+    text,
+    color: 'yellow',
+    rects: [],
+    created: '2026-12-18T12:00:00.000Z',
+    ...extra,
+  });
+
+  const paperNew = baseItem({
+    id: 'p-new',
+    title: 'Artigo novo',
+    year: 2025,
+    doi: '10.1000/novo',
+    authors: [{ name: 'Ana Souza', family: 'Souza', given: 'Ana' }],
+    annotations: [
+      ann('n1', 2, 'Trecho de método', { tag: 'método' }),
+      ann('n2', 3, 'Achado principal', { tag: 'Achados', note: 'Comparar com o outro', color: 'green' }),
+      ann('n3', 4, 'Sem tag não entra'),
+    ],
+  });
+  const paperOld = baseItem({
+    id: 'p-old',
+    title: 'Artigo antigo',
+    year: 2020,
+    annotations: [ann('o1', 1, 'Método clássico', { tag: 'MÉTODO' }), ann('o2', 5, 'Outro achado', { tag: 'achados' })],
+  });
+  const paperSem = baseItem({ id: 'p-sem', title: 'Sem trechos', year: 2026, annotations: [] });
+
+  it('normaliza e reaproveita tags existentes sem diferenciar maiúsculas', () => {
+    expect(canonicalTag('  MÉTODO  ', ['Método', 'Achados'])).toBe('Método');
+    expect(canonicalTag('lacuna', ['Método'])).toBe('lacuna');
+    expect(canonicalTag('   ', ['Método'])).toBeUndefined();
+    expect(canonicalTag('x'.repeat(60))?.length).toBe(40);
+  });
+
+  it('junta as tags de todos os PDFs em ordem alfabética', () => {
+    expect(collectAnnotationTags([paperNew, paperOld, paperSem])).toEqual(['Achados', 'método']);
+  });
+
+  it('monta colunas por tag e linhas por artigo, com trechos na coluna certa', () => {
+    const m = buildMatrix([paperNew, paperOld, paperSem]);
+    expect(m.columns.map((c) => c.tag)).toEqual(['Achados', 'método']);
+    expect(m.columns.find((c) => c.tag === 'método')?.count).toBe(2);
+    expect(m.columns.find((c) => c.tag === 'Achados')?.count).toBe(2);
+    expect(m.rows.map((r) => r.item.id)).toEqual(['p-new', 'p-old']);
+    expect(m.totalTagged).toBe(4);
+    const newRow = m.rows[0];
+    const metodoKey = m.columns.find((c) => c.tag === 'método')!.key;
+    expect(newRow.cells[metodoKey].map((e) => e.text)).toEqual(['Trecho de método']);
+    const achadosKey = m.columns.find((c) => c.tag === 'Achados')!.key;
+    expect(newRow.cells[achadosKey][0]).toMatchObject({ page: 3, note: 'Comparar com o outro', color: 'green', itemId: 'p-new' });
+    expect(m.rows[1].cells[achadosKey].map((e) => e.text)).toEqual(['Outro achado']);
+    expect(newRow.total).toBe(2);
+  });
+
+  it('exporta CSV e Markdown com cabeçalho por tag e trechos por célula', () => {
+    const m = buildMatrix([paperNew, paperOld]);
+    const csv = matrixToCsv(m);
+    expect(csv.startsWith('\uFEFFArtigo,Ano,Autores,DOI,Achados,método\r\n')).toBe(true);
+    expect(csv).toContain('Artigo novo,2025,Souza,10.1000/novo,"p. 3: ""Achado principal"" — Comparar com o outro","p. 2: ""Trecho de método"""');
+    expect(csv).toContain('Artigo antigo,2020,Zupic; Čater,10.1177/1094428114562629,"p. 5: ""Outro achado""","p. 1: ""Método clássico"""');
+    const md = matrixToMarkdown(m);
+    expect(md).toContain('| Artigo | Ano | Achados | método |');
+    expect(md).toContain('p. 5: "Outro achado"');
+    expect(md).toContain('p. 1: "Método clássico"');
+    expect(md).toContain('**Artigo antigo** · *Organizational Research Methods*');
+  });
+
+  it('devolve matriz vazia quando não há trechos com tag', () => {
+    const m = buildMatrix([paperSem, baseItem({ id: 'z', annotations: [ann('z1', 1, 'sem tag')] })]);
+    expect(m.columns).toEqual([]);
+    expect(m.rows).toEqual([]);
+    expect(m.totalTagged).toBe(0);
+  });
+
+  it('converte códigos de país em nomes pt-BR', () => {
+    expect(countryName('PE')).toBe('Peru');
+    expect(countryName('BR')).toBe('Brasil');
+    expect(countryName('US')).toBe('Estados Unidos');
+    expect(countryName('')).toBe('');
+    expect(countryName('Brasil')).toBe('Brasil');
   });
 });

@@ -57,6 +57,8 @@ export interface Annotation {
   page: number;
   text: string;
   note?: string;
+  /** Tag/coluna da matriz de síntese (ex.: método, achados, lacuna). */
+  tag?: string;
   color: AnnotationColor;
   /** Como o trecho é marcado; ausente = 'highlight' (bibliotecas antigas). */
   style?: AnnotationStyle;

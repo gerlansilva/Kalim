@@ -19,7 +19,8 @@ type IconName =
   | 'git'
   | 'alert'
   | 'info'
-  | 'star';
+  | 'star'
+  | 'columns';
 
 const PATHS: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
@@ -41,6 +42,7 @@ const PATHS: Record<IconName, string> = {
   alert: 'M12 4 2.5 20h19L12 4Zm0 6v5m0 3h.01',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v5m0-8h.01',
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z',
+  columns: 'M4 5h16v14H4V5Zm5.3 0v14M14.7 5v14',
 };
 
 export function Icon({ name, size = 16, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {

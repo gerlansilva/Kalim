@@ -6,7 +6,7 @@ Aplicação web estática (React + Vite), sem backend: toda a comunicação com 
 
 ## O que o app faz
 
-- **Biblioteca no GitHub:** lê e grava `library.json` na branch escolhida (raiz ou pasta opcional), com os PDFs em `attachments/`. Cada salvamento vira um commit.
+- **Biblioteca no GitHub:** lê e grava `library.json` na branch escolhida (raiz ou pasta opcional), com os PDFs em `attachments/` renomeados de forma organizada (chave do artigo quando os metadados existem, ex.: `elsamani2026bridging-a1b2c3d4.pdf`; senão slug do arquivo/título + sufixo único). Cada salvamento vira um commit.
 - **Exclusão refletida no repositório:** remover um item ou anexo apaga o PDF via Contents API e atualiza `library.json` em um novo commit. O histórico do Git preserva as versões anteriores. Se a remoção do arquivo falhar, o item não é removido da biblioteca.
 - **Conflitos de edição:** a gravação usa o `sha` do blob de `library.json`. Se outro dispositivo/aba fez commit antes, o app abre o modal de conflito: **Recarregar do GitHub** (descarta o rascunho local) ou **Sobrescrever no GitHub**.
 - **Enriquecimento com fontes reais (sem campos de IA do OpenAlex):**
@@ -14,13 +14,15 @@ Aplicação web estática (React + Vite), sem backend: toda a comunicação com 
   - **Europe PMC** (PubMed/PMC, pelo DOI): resumo quando a Crossref não traz, palavras-chave do autor (`keywordList`) e descritores MeSH (exibidos como palavras-chave indexadas);
   - **OpenAlex**, apenas campos objetivos: contagem de citações, acesso aberto, URLs de PDF, vínculos institucionais/instituições/países, IDs de obras referenciadas (para montar `References` quando a Crossref não fornece a lista) e retratação.
   - O OpenAlex **não** é usado para `abstract_inverted_index`, `keywords`, `concepts`, `topics` nem `primary_topic` — nesses campos o OpenAlex usa modelos de IA. O resumo só vem da Crossref, do Europe PMC, de importação (Zotero) ou de edição manual; a origem fica em `abstractSource`.
-- **Entrada de dados:** DOI (um ou vários), busca por título/autor/tema, upload de PDF com extração de DOI das duas primeiras páginas (se o DOI já existir, anexa ao item existente) e importação de BibTeX, RIS e CSL JSON do Zotero com deduplicação.
+- **Entrada de dados:** **colar inteligente** que detecta DOI(s), URLs doi.org, PMID(s) (converte em DOI pelo Europe PMC), BibTeX, RIS e CSL JSON no mesmo campo; busca por título/autor/tema; upload de PDF com extração de DOI das duas primeiras páginas (se o DOI já existir, anexa ao item existente) e importação de arquivos do Zotero com deduplicação.
 - **Exportação:**
   - **CSV (LitSpace / SpaceCite)** — compatível com o parser de CSV da Scopus do SpaceCite, com `Authors`, `Title`, `Year`, `Source title`, `DOI`, `Cited by`, `Abstract`, `Author Keywords`, `Index Keywords`, `Subject area`, `Affiliations`, `References` e colunas extras (`Open Access`, `OpenAlex ID`, `Countries`, `Institutions`, `Tags`, `Notes`);
   - **JSON (LitSpace)** — `litspace-library-v1`;
   - **BibTeX**, **RIS** e **CSL JSON**.
 - **Revisão de literatura e fichamento:** status de leitura (**A ler / Lendo / Lido**), fichamento estruturado (pergunta, método, resultados, limitações), notas livres, tags e **pastas** por projeto/capítulo; trechos marcados no PDF aparecem no fichamento. O visual enxuto é inspirado no Zotero e no Paperpile: barra superior mínima, rail de leitura/filtros/pastas/tags, lista densa de referências e painel de detalhe com métricas, fichamento, bibliometria e anexos.
-- **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). Ao lado do PDF há uma **ficha discreta do artigo** (ano, autor, periódico, IES, país, citações, referências, acesso e DOI, cada campo separado) e as marcações. As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
+- **Busca com operadores e filtros combináveis:** a busca entende `autor:`, `título:`, `ano:` (aceita `>=`, `<=`, `>` `<` e faixas `2015-2020`), `periódico:`, `tag:`, `pasta:`, `tipo:`, `notas:`, `resumo:`, `doi:`, flags `is:pdf`, `is:fichado`, `is:marcacoes`, `is:lido`, `is:lendo`, `is:aler`, `is:aberto`, `is:pendente`, `is:importante`, frases entre `"aspas"` e exclusão com `-termo`. Os filtros da barra lateral e o popover **Filtros** são combináveis (status de leitura somam entre si; os demais cruzam com o status), com contagem por faceta. A sintaxe aparece ao focar o campo de busca.
+- **Seleção múltipla e citações rápidas:** caixas de seleção em cada linha abrem a barra flutuante de ações em lote (exportar selecionados, adicionar tag, mover para pasta, marcar lidos/a ler, excluir). No painel do item há **Copiar citação** (ABNT, BibTeX, chave ou DOI), **Corrigir maiúsculas** em títulos em caixa alta e navegação Anterior/Próximo. Atalhos: `/` busca, `A` adicionar, `F` filtros, `E` exportar, `Esc` limpar seleção, `Alt+←/→` item anterior/próximo.
+- **Leitor de PDF com marcações:** abre o PDF dentro do app (pdf.js), com **destaque, sublinhado ou tachado** em 5 cores, notas por marcação, navegação, zoom e atalhos (←/→ e Esc). A aba lateral tem **Ficha** (ano, autor, periódico, IES, país, citações, referências, acesso e DOI), **Marcações**, **Sumário** (outline embutido no PDF) e **Buscar** (busca textual em todas as páginas, ignorando acentos e maiúsculas, com contagem, trechos destacados e navegação entre resultados). As marcações ficam em `item.annotations` no `library.json`. Inspirado no visualizador do [Cite](https://github.com/gerlansilva/cite-desktop).
 - **Matriz de síntese por tags:** cada marcação pode receber uma **tag de coluna** (ex.: método, achados, lacuna). Tags iguais se somam na mesma coluna em todos os PDFs lidos; a matriz cruza artigos (linhas) × tags (colunas), abre o PDF na página do trecho clicado e exporta em CSV/Markdown. Acesse por **Síntese → Matriz de trechos** (ou pelo menu ⋯).
 - **Modo local (demonstração):** sem conectar o GitHub, a biblioteca fica no `localStorage` e os PDFs no IndexedDB (`litspace-drive-demo-files`). “Restaurar exemplos” limpa ambos.
 
@@ -71,17 +73,21 @@ src/
     europepmc.ts          API Europe PMC (resumo e palavras-chave reais)
     openalex.ts           API OpenAlex (somente campos objetivos)
     bibtex.ts / ris.ts / csl.ts   parsers e exporters Zotero-compatíveis
-    importers.ts          detecção de formato, deduplicação
+    importers.ts          detecção de formato, deduplicação e colar inteligente (DOI/PMID/bibliografia)
     exporters.ts          CSV Scopus/LitSpace, JSON LitSpace e downloads
+    search.ts             operadores de busca, facetas combináveis e contagens
+    citations.ts          citação ABNT, chave de citação e cópia para a área de transferência
     pdf.ts / pdfjs.ts     extração de texto/DOI e configuração do worker do pdf.js
+    pdfnav.ts             busca textual entre páginas do PDF e sumário (outline)
     matrix.ts             matriz de síntese (artigos × tags de marcações) e exportação CSV/Markdown
-    util.ts               normalização de DOI, autores, anos, países, HTML etc.
+    util.ts               normalização de DOI, autores, anos, países, HTML, nome canônico de PDF etc.
   components/
-    AddModal.tsx          DOI, título, PDF, importar Zotero
-    ItemDetail.tsx        edição, metadados enriquecidos, anexos, exclusão
-    PdfViewer.tsx         leitor de PDF, ficha do artigo e marcações com tags
+    AddModal.tsx          colar inteligente, título, PDF, importar Zotero
+    EmptyArt.tsx          ilustrações dos estados vazios
+    ItemDetail.tsx        edição, metadados enriquecidos, anexos, cópia de citações, exclusão
+    PdfViewer.tsx         leitor de PDF com abas Ficha/Marcações/Sumário/Buscar
     MatrixView.tsx        matriz de síntese (colunas por tag, linhas por artigo)
-    Modals.tsx            excluir, exportar, configurações, conflito
+    Modals.tsx            excluir (item/anexo/lote), exportar (filtrados/selecionados/tudo), configurações, conflito
 tests/core.test.ts        testes de parsers, exportação, enriquecimento e armazenamento
 ```
 
@@ -111,7 +117,7 @@ tests/core.test.ts        testes de parsers, exportação, enriquecimento e arma
 - Cobertura de resumo/palavras-chave depende de a editora depositar o resumo na Crossref ou de o artigo estar indexado no PubMed/Europe PMC (mais forte em saúde e ciências da vida).
 - Referências via OpenAlex dependem de `Máx. referências`.
 - As marcações do PDF ficam no `library.json`; o Zotero não as importa. Não há coleções hierárquicas nem sincronização bidirecional com o Zotero desktop.
-- A busca é sobre o `library.json` em memória, não no texto dos PDFs.
+- A busca da biblioteca é sobre o `library.json` em memória, não no texto dos PDFs; a busca textual no conteúdo do PDF existe dentro do leitor (aba **Buscar**) e extrai o texto sob demanda, sem indexar a biblioteca inteira.
 - O token fica no `localStorage`; quem tiver acesso ao navegador/perfil consegue lê-lo. Prefira token fine-grained com acesso apenas ao repositório da biblioteca e revogue quando não usar.
 
 ## Privacidade e segurança

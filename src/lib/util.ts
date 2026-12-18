@@ -390,3 +390,71 @@ export function tagColorIndex(label: string): number {
   for (const ch of label.trim().toLowerCase()) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
   return h % 6;
 }
+
+/** Nome de arquivo canônico e organizado para o PDF no repositório (ex.: zupic2015bibliometric.pdf). */
+export function canonicalPdfName(item: Pick<Item, 'authors' | 'year' | 'title'>, fallbackName?: string): string {
+  const authors = item.authors ?? [];
+  const title = cleanText(item.title ?? '');
+  let base = '';
+  if (authors.length > 0 || item.year != null) {
+    base = citationKeyBase(authors, item.year, title);
+  } else {
+    const source = title || String(fallbackName || '').replace(/\.pdf$/i, '');
+    base = asciiFold(source)
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-]/g, '')
+      .replace(/^-+|-+$/g, '')
+      .split('-')
+      .filter(Boolean)
+      .slice(0, 4)
+      .join('-');
+  }
+  return `${base || 'anexo'}.pdf`;
+}
+
+/** Detecta títulos "gritados" (tudo em maiúsculas), comuns em importações. */
+export function isShoutyTitle(title: string): boolean {
+  const letters = (title.match(/[A-Za-zÀ-ÿ]/g) ?? []).length;
+  if (letters < 8) return false;
+  const upper = (title.match(/[A-ZÀ-Þ]/g) ?? []).length;
+  return upper / letters >= 0.7 && (title.match(/\b[A-ZÀ-Þ]{3,}\b/g) ?? []).length >= 2;
+}
+
+const KEEP_UPPER = new Set([
+  'A', 'I', 'O', 'E', 'DE', 'DA', 'DO', 'EM', 'NO', 'NA', 'POR', 'PARA', 'COM', 'OU',
+  'EUA', 'USA', 'UK', 'US', 'ONU', 'UE', 'OCDE', 'OECD', 'IBGE', 'CAPES', 'SUS', 'PIB', 'IA', 'AI', 'TI', 'PDF', 'DOI', 'R',
+  'COVID', 'MDPI', 'PLOS', 'IEEE', 'ACM', 'CNPQ', 'DNA', 'RNA', 'GIS', 'API',
+]);
+
+/**
+ * Corrige título em caixa alta para caixa de frase, preservando acrônimos curtos.
+ * "BIBLIOMETRIC METHODS IN MANAGEMENT" → "Bibliometric methods in management".
+ */
+export function fixTitleCase(title: string): string {
+  const s = cleanText(title);
+  if (!s) return s;
+  if (!isShoutyTitle(s)) return capitalize(s);
+  const isAcronym = (w: string) => KEEP_UPPER.has(w) || /^\d+[A-Z]?$/.test(w);
+  let first = true;
+  return s
+    .split(' ')
+    .map((raw) => {
+      if (!raw) return raw;
+      const m = raw.match(/^([("'\[“‘]*)(.*?)([)"'\]”’.,;:!?]*)$/);
+      if (!m) return raw;
+      const [, pre, core, suf] = m;
+      if (!core) return raw;
+      const fixed = core
+        .split('-')
+        .map((part) => {
+          if (!part) return part;
+          return isAcronym(part) ? part : part.toLowerCase();
+        })
+        .join('-');
+      const out = first ? capitalize(fixed) : fixed;
+      first = false;
+      return pre + out + suf;
+    })
+    .join(' ');
+}

@@ -19,7 +19,8 @@ export interface StorageAdapter {
   label: string;
   libraryUrl?: string;
   save(library: Library, opts?: SaveOptions): Promise<void>;
-  uploadPdf(file: File): Promise<Attachment>;
+  /** Envia o PDF; `suggestedName` permite nomear o arquivo com a chave do artigo (ex.: zupic2015bibliometric.pdf). */
+  uploadPdf(file: File, suggestedName?: string): Promise<Attachment>;
   deleteAttachment(attachment: Attachment, permanent: boolean): Promise<void>;
   /** Bytes do PDF para o leitor interno. */
   getAttachmentBlob(attachment: Attachment): Promise<Blob>;
@@ -250,7 +251,7 @@ export class DemoStorage implements StorageAdapter {
     localStorage.setItem(DEMO_KEY, JSON.stringify(library));
   }
 
-  async uploadPdf(file: File): Promise<Attachment> {
+  async uploadPdf(file: File, _suggestedName?: string): Promise<Attachment> {
     const id = uid();
     let stored = true;
     try {
@@ -609,14 +610,15 @@ export class GitHubStorage implements StorageAdapter {
     return this.loadedLibrary;
   }
 
-  async uploadPdf(file: File): Promise<Attachment> {
+  async uploadPdf(file: File, suggestedName?: string): Promise<Attachment> {
     const mime = file.type || 'application/pdf';
     const name = file.name || 'anexo.pdf';
     if (file.size > MAX_PDF_BYTES) {
       throw new Error(`"${name}" tem ${formatMb(file.size)} MB; o limite para envio direto ao GitHub é ${formatMb(MAX_PDF_BYTES)} MB.`);
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const repoPath = `${this.attachmentsDir}/${safeRepoSegment(name)}`;
+    const baseName = (suggestedName || name).replace(/\.pdf$/i, '') + '.pdf';
+    const repoPath = `${this.attachmentsDir}/${safeRepoSegment(baseName)}`;
     const res = await this.gh(this.contentsUrl(repoPath), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

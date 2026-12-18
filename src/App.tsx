@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { Annotation, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
+import { EmptyArt } from './components/EmptyArt';
 import { Icon } from './components/Icon';
 import { ItemDetail } from './components/ItemDetail';
 
@@ -18,16 +19,24 @@ import {
   serializeExport,
   type ExportFormat,
 } from './lib/exporters';
-import { findDuplicate, parseImportText } from './lib/importers';
+import { findDuplicate } from './lib/importers';
+import {
+  FACET_KEYS,
+  FACET_LABELS,
+  SEARCH_FIELDS,
+  SEARCH_IS,
+  facetCounts,
+  matchesFacets,
+  matchesQuery,
+  type FacetKey,
+} from './lib/search';
 import { DemoStorage, GitHubStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
 import {
-  authorFamily,
+  canonicalPdfName,
   extractDoisFromText,
   formatAuthorsShort,
   formatDoiUrl,
-  itemTypeLabel,
   normalizeDoi,
-  normalizeTitle,
   nowIso,
   tagColorIndex,
   uid,
@@ -67,9 +76,9 @@ function loadSettings(): Settings {
   return defaults;
 }
 
-type Filter = 'all' | 'toRead' | 'reading' | 'read' | 'important' | 'pending' | 'pdf' | 'oa';
 type SortKey = 'added' | 'year' | 'citations' | 'title';
 type CommitResult = 'ok' | 'skipped' | 'conflict' | 'error';
+type ExportScope = 'filtered' | 'all' | 'selected';
 
 interface Toast {
   id: string;
@@ -77,16 +86,8 @@ interface Toast {
   text: string;
 }
 
-const FILTER_LABELS: Record<Filter, string> = {
-  all: 'Todos os itens',
-  toRead: 'A ler',
-  reading: 'Lendo',
-  read: 'Lido',
-  important: 'Importantes',
-  pending: 'Pendentes',
-  pdf: 'Com PDF',
-  oa: 'Acesso aberto',
-};
+const STATUS_FACETS: FacetKey[] = ['toRead', 'reading', 'read'];
+const OTHER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'pending', 'notes', 'annotations'];
 const IMPORTANT_TAG = 'importante';
 
 export default function App() {
@@ -101,8 +102,15 @@ export default function App() {
   const [repoUrl, setRepoUrl] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [facets, setFacets] = useState<FacetKey[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [sort, setSort] = useState<SortKey>('added');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkPanel, setBulkPanel] = useState<'tag' | 'folder' | null>(null);
+  const [bulkTag, setBulkTag] = useState('');
+  const [bulkFolder, setBulkFolder] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [ready, setReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -116,8 +124,13 @@ export default function App() {
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
-  const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
-  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
+  const [exportScope, setExportScope] = useState<ExportScope>('filtered');
+  const [deleteTarget, setDeleteTarget] = useState<{
+    kind: 'item' | 'attachment' | 'bulk';
+    item: Item;
+    attachment?: Attachment;
+    items?: Item[];
+  } | null>(null);
   const [viewer, setViewer] = useState<{ itemId: string; attachmentId: string; page?: number } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [conflict, setConflict] = useState<{ next: Library } | null>(null);
@@ -171,7 +184,10 @@ export default function App() {
         setMode('github');
         setLibraryBoth(adapter.loadedLibrary);
         setSelectedId(null);
-        setFilter('all');
+        setFacets([]);
+        setFolder(null);
+        setTagFilter(null);
+        setSelectedIds(new Set());
         setQuery('');
       } catch (e) {
         if (!cancelled) {
@@ -277,7 +293,10 @@ export default function App() {
       setMode('github');
       setLibraryBoth(adapter.loadedLibrary);
       setSelectedId(null);
-      setFilter('all');
+      setFacets([]);
+      setFolder(null);
+      setTagFilter(null);
+      setSelectedIds(new Set());
       setQuery('');
       const where = s.githubPath.trim() ? ` · ${s.githubPath.trim().replace(/^\/+|\/+$/g, '')}` : '';
       toast('success', `Conectado ao GitHub · ${owner}/${repo}${where}`);
@@ -301,7 +320,10 @@ export default function App() {
     setRepoUrl('');
     setLibraryBoth(lib);
     setSelectedId(null);
-    setFilter('all');
+    setFacets([]);
+    setFolder(null);
+    setTagFilter(null);
+    setSelectedIds(new Set());
     setModal(null);
     toast('info', 'Desconectado do GitHub. De volta ao modo local. O token salvo continua em Configurações.');
   }, [setLibraryBoth, toast]);
@@ -565,10 +587,10 @@ export default function App() {
             const doi = info.doi ? normalizeDoi(info.doi) || info.doi : '';
             const existing = doi ? findDuplicate(libraryRef.current.items, { doi } as Item) : null;
 
-            setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
-            const att = await adapter.uploadPdf(file);
-
             if (existing) {
+              setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
+              // Renomeia no repositório com a chave do artigo (ex.: zupic2015bibliometric-a1b2c3d4.pdf).
+              const att = await adapter.uploadPdf(file, canonicalPdfName(existing, file.name));
               const result = await commit((lib) => ({
                 ...lib,
                 items: lib.items.map((it) =>
@@ -592,7 +614,7 @@ export default function App() {
                 doi: doi || undefined,
               }),
               id: uid(),
-              attachments: [att],
+              attachments: [],
               created: nowIso(),
               modified: nowIso(),
             };
@@ -604,10 +626,12 @@ export default function App() {
               final = await enrichItem(base, enrichSettings());
               final.id = base.id;
               final.created = base.created;
-              final.attachments = [att];
             } catch {
               final = base;
             }
+            setBusy(`Enviando PDF ${i + 1}/${files.length} para o GitHub…`);
+            const att = await adapter.uploadPdf(file, canonicalPdfName(final, file.name));
+            final = { ...final, attachments: [att] };
             const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
             if (result === 'ok') {
               added++;
@@ -750,16 +774,27 @@ export default function App() {
       const adapter = storageRef.current;
       if (!adapter) return;
       const { kind, item, attachment } = target;
-      const toDelete = kind === 'item' ? item.attachments.filter((a) => a.fileId) : attachment?.fileId ? [attachment] : [];
+      const bulkItems = kind === 'bulk' ? target.items ?? [] : [];
+      const bulkIds = new Set(bulkItems.map((it) => it.id));
+      const toDelete =
+        kind === 'bulk'
+          ? bulkItems.flatMap((it) => it.attachments.filter((a) => a.fileId))
+          : kind === 'item'
+            ? item.attachments.filter((a) => a.fileId)
+            : attachment?.fileId
+              ? [attachment]
+              : [];
       busyRef.current = true;
-      setBusy(kind === 'item' ? 'Excluindo item…' : 'Removendo anexo…');
+      setBusy(kind === 'item' ? 'Excluindo item…' : kind === 'bulk' ? 'Excluindo itens…' : 'Removendo anexo…');
       try {
         for (const att of toDelete) {
           setBusy(`Removendo do GitHub: ${att.name}…`);
           await adapter.deleteAttachment(att, permanent);
         }
         let result: CommitResult = 'ok';
-        if (kind === 'item') {
+        if (kind === 'bulk') {
+          result = await commit((lib) => ({ ...lib, items: lib.items.filter((it) => !bulkIds.has(it.id)) }));
+        } else if (kind === 'item') {
           result = await commit((lib) => ({ ...lib, items: lib.items.filter((it) => it.id !== item.id) }));
         } else if (attachment) {
           result = await commit((lib) => ({
@@ -778,8 +813,21 @@ export default function App() {
         }
         setDeleteTarget(null);
         if (result === 'ok') {
-          if (kind === 'item' && selectedId === item.id) setSelectedId(null);
-          if (kind === 'item' && viewer?.itemId === item.id) setViewer(null);
+          if (kind === 'bulk') {
+            setSelectedIds(new Set());
+            setBulkPanel(null);
+            if (selectedId && bulkIds.has(selectedId)) setSelectedId(null);
+            if (viewer && bulkIds.has(viewer.itemId)) setViewer(null);
+          } else if (kind === 'item') {
+            setSelectedIds((prev) => {
+              if (!prev.has(item.id)) return prev;
+              const next = new Set(prev);
+              next.delete(item.id);
+              return next;
+            });
+            if (selectedId === item.id) setSelectedId(null);
+            if (viewer?.itemId === item.id) setViewer(null);
+          }
           if (kind === 'attachment' && attachment && viewer?.attachmentId === attachment.id) setViewer(null);
           const where =
             mode === 'github' && toDelete.length
@@ -787,7 +835,13 @@ export default function App() {
               : mode === 'demo'
                 ? ' (modo local)'
                 : '';
-          toast('success', kind === 'item' ? `Item excluído${where}.` : `Anexo removido${where}.`);
+          const what =
+            kind === 'bulk'
+              ? `${bulkItems.length} item(ns) excluído(s)${where}`
+              : kind === 'item'
+                ? `Item excluído${where}`
+                : `Anexo removido${where}`;
+          toast('success', `${what}.`);
         }
       } catch (e) {
         toast('error', e instanceof Error ? e.message : 'Falha ao excluir.');
@@ -802,41 +856,12 @@ export default function App() {
   /* --------------------------------- exportar --------------------------------- */
 
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const normQ = q ? normalizeTitle(query) : '';
     const list = library.items.filter((it) => {
       if (folder && !(it.collections ?? []).includes(folder)) return false;
       if (tagFilter && !(it.tags ?? []).includes(tagFilter)) return false;
-      if (filter === 'important' && !(it.tags ?? []).includes(IMPORTANT_TAG)) return false;
-      const rs = it.readingStatus ?? 'toRead';
-      if (filter === 'toRead' && rs !== 'toRead') return false;
-      if (filter === 'reading' && rs !== 'reading') return false;
-      if (filter === 'read' && rs !== 'read') return false;
-      if (filter === 'pending' && it.enrichedAt) return false;
-      if (filter === 'pdf' && !it.attachments.length) return false;
-      if (filter === 'oa' && !it.openAccess?.isOa) return false;
-      if (!q) return true;
-      const hay = [
-        it.title,
-        it.source,
-        it.doi,
-        it.abstract,
-        it.year != null ? String(it.year) : '',
-        ...it.authors.map((a) => a.name),
-        ...it.keywords,
-        ...it.keywordsPlus,
-        ...it.tags,
-        ...it.subjects,
-        ...it.topics,
-        it.notes ?? '',
-        ...(it.collections ?? []),
-        ...Object.values(it.review ?? {}).map((v) => v ?? ''),
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (hay.includes(q)) return true;
-      if (normQ && normalizeTitle(hay).includes(normQ)) return true;
-      return false;
+      if (!matchesFacets(it, facets)) return false;
+      if (!matchesQuery(it, query)) return false;
+      return true;
     });
     const sorted = [...list];
     switch (sort) {
@@ -853,21 +878,23 @@ export default function App() {
         sorted.sort((a, b) => (b.created || '').localeCompare(a.created || ''));
     }
     return sorted;
-  }, [library, query, filter, sort, folder, tagFilter]);
+  }, [library, query, facets, sort, folder, tagFilter]);
 
   const counts = useMemo(() => {
-    const items = library.items;
-    return {
-      all: items.length,
-      toRead: items.filter((it) => (it.readingStatus ?? 'toRead') === 'toRead').length,
-      reading: items.filter((it) => it.readingStatus === 'reading').length,
-      read: items.filter((it) => it.readingStatus === 'read').length,
-      important: items.filter((it) => (it.tags ?? []).includes(IMPORTANT_TAG)).length,
-      pending: items.filter((it) => !it.enrichedAt).length,
-      pdf: items.filter((it) => it.attachments.length > 0).length,
-      oa: items.filter((it) => it.openAccess?.isOa).length,
-    };
+    const fc = facetCounts(library.items);
+    return { all: library.items.length, ...fc };
   }, [library]);
+
+  /** Contagens do popover de filtros: respeitam busca, pasta e tag já ativos. */
+  const scopedFacetCounts = useMemo(() => {
+    const base = library.items.filter(
+      (it) =>
+        (folder ? (it.collections ?? []).includes(folder) : true) &&
+        (tagFilter ? (it.tags ?? []).includes(tagFilter) : true) &&
+        matchesQuery(it, query),
+    );
+    return facetCounts(base);
+  }, [library, query, folder, tagFilter]);
 
   const folders = useMemo(() => {
     const set = new Set<string>();
@@ -884,13 +911,114 @@ export default function App() {
   const annotationTags = useMemo(() => collectAnnotationTags(library.items), [library]);
   const matrixStats = useMemo(() => buildMatrix(library.items), [library]);
 
+  /* ----------------------------- filtros e seleção ----------------------------- */
+
+  const toggleFacet = useCallback((f: FacetKey) => {
+    setFacets((prev) => (prev.includes(f) ? prev.filter((x) => x !== f) : [...prev, f]));
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setQuery('');
+    setFacets([]);
+    setFolder(null);
+    setTagFilter(null);
+  }, []);
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setBulkPanel(null);
+    setBulkTag('');
+    setBulkFolder('');
+  }, []);
+
+  const selectedItems = useMemo(() => library.items.filter((it) => selectedIds.has(it.id)), [library, selectedIds]);
+
+  const bulkSetStatus = useCallback(
+    async (status: 'read' | 'toRead') => {
+      if (!selectedIds.size) return;
+      const n = selectedIds.size;
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) => (selectedIds.has(it.id) ? { ...it, readingStatus: status, modified: nowIso() } : it)),
+      }));
+      if (result === 'ok') {
+        toast('success', `${n} item(ns) marcado(s) como ${status === 'read' ? 'lido(s)' : 'a ler'}.`);
+      }
+    },
+    [commit, selectedIds, toast],
+  );
+
+  const bulkAddTag = useCallback(
+    async (raw: string) => {
+      const tag = raw.trim().replace(/^#/, '');
+      if (!tag || !selectedIds.size) return;
+      const n = selectedIds.size;
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) =>
+          selectedIds.has(it.id) ? { ...it, tags: uniqueStrings([...(it.tags ?? []), tag]), modified: nowIso() } : it,
+        ),
+      }));
+      if (result === 'ok') {
+        setBulkTag('');
+        setBulkPanel(null);
+        toast('success', `Tag #${tag} adicionada a ${n} item(ns).`);
+      }
+    },
+    [commit, selectedIds, toast],
+  );
+
+  const bulkAddFolder = useCallback(
+    async (raw: string) => {
+      const name = raw.trim();
+      if (!name || !selectedIds.size) return;
+      const n = selectedIds.size;
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) =>
+          selectedIds.has(it.id) ? { ...it, collections: uniqueStrings([...(it.collections ?? []), name]), modified: nowIso() } : it,
+        ),
+      }));
+      if (result === 'ok') {
+        setBulkFolder('');
+        setBulkPanel(null);
+        toast('success', `Pasta “${name}” aplicada a ${n} item(ns).`);
+      }
+    },
+    [commit, selectedIds, toast],
+  );
+
+  const insertSearchToken = useCallback((token: string) => {
+    setQuery((q) => {
+      const trimmed = q.trim();
+      if (!trimmed) return token;
+      return /[\s(]$/.test(trimmed) || trimmed.endsWith('"') || trimmed.endsWith(':') ? `${trimmed}${token}` : `${trimmed} ${token}`;
+    });
+    window.setTimeout(() => searchInputRef.current?.focus(), 0);
+  }, []);
+
   const selectedItem = useMemo(
     () => (selectedId ? library.items.find((it) => it.id === selectedId) ?? null : null),
     [library, selectedId],
   );
 
+  const selectedIndex = useMemo(
+    () => (selectedItem ? filteredItems.findIndex((it) => it.id === selectedItem.id) : -1),
+    [filteredItems, selectedItem],
+  );
+
   const runExport = useCallback(() => {
-    const items = exportScope === 'all' ? libraryRef.current.items : filteredItems;
+    const items =
+      exportScope === 'all' ? libraryRef.current.items : exportScope === 'selected' ? selectedItems : filteredItems;
     const content = serializeExport(items, exportFormat);
     const mime =
       exportFormat === 'scopus-csv'
@@ -903,17 +1031,20 @@ export default function App() {
     downloadText(exportFilename(exportFormat), content, mime);
     setModal(null);
     toast('success', `${items.length} item(ns) exportado(s) em ${EXPORT_LABELS[exportFormat]}.`);
-  }, [exportFormat, exportScope, filteredItems, toast]);
+  }, [exportFormat, exportScope, filteredItems, selectedItems, toast]);
 
   const openAdd = useCallback((tab: 'doi' | 'title' | 'pdf' | 'import' = 'doi') => {
     setAddTab(tab);
     setModal('add');
   }, []);
 
-  const openExport = useCallback(() => {
-    setExportScope(filteredItems.length === libraryRef.current.items.length ? 'all' : 'filtered');
-    setModal('export');
-  }, [filteredItems.length]);
+  const openExport = useCallback(
+    (scope?: ExportScope) => {
+      setExportScope(scope ?? (filteredItems.length === libraryRef.current.items.length ? 'all' : 'filtered'));
+      setModal('export');
+    },
+    [filteredItems.length],
+  );
 
   const saveSettings = useCallback((next: Settings) => {
     setSettings(next);
@@ -933,11 +1064,79 @@ export default function App() {
     const fresh = await new DemoStorage().load();
     setLibraryBoth(fresh);
     setSelectedId(null);
-    setFilter('all');
+    setFacets([]);
+    setFolder(null);
+    setTagFilter(null);
+    setSelectedIds(new Set());
     setQuery('');
     setModal(null);
     toast('info', 'Biblioteca de exemplo restaurada.');
   }, [setLibraryBoth, toast]);
+
+  /* ------------------------------ atalhos de teclado ------------------------------ */
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (viewer || modal) return;
+      const t = e.target as HTMLElement | null;
+      const typing = Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable));
+      if (e.key === 'Escape') {
+        if (selectedIds.size) {
+          clearSelection();
+        } else if (filtersOpen) {
+          setFiltersOpen(false);
+        } else if (searchOpen) {
+          setSearchOpen(false);
+          searchInputRef.current?.blur();
+        }
+        return;
+      }
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selectedItem) {
+        const target = filteredItems[selectedIndex + (e.key === 'ArrowRight' ? 1 : -1)];
+        if (target) {
+          e.preventDefault();
+          setSelectedId(target.id);
+        }
+        return;
+      }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === 'a' || e.key === 'A') {
+        if (ready && !busy) {
+          e.preventDefault();
+          openAdd('doi');
+        }
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        setFiltersOpen((v) => !v);
+      } else if (e.key === 'e' || e.key === 'E') {
+        if (ready && library.items.length) {
+          e.preventDefault();
+          openExport();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    viewer,
+    modal,
+    selectedIds,
+    filtersOpen,
+    searchOpen,
+    selectedItem,
+    selectedIndex,
+    filteredItems,
+    ready,
+    busy,
+    library.items.length,
+    clearSelection,
+    openAdd,
+    openExport,
+  ]);
 
   /* --------------------------------- render --------------------------------- */
 
@@ -945,37 +1144,103 @@ export default function App() {
     return it.attachments.find((a) => a.fileId);
   }
 
-  const filterIcon = (id: Filter) => {
-    if (id === 'all') return <Icon name="book" size={15} />;
+  const facetIcon = (id: FacetKey) => {
     if (id === 'pdf') return <Icon name="file" size={15} />;
     if (id === 'oa') return <Icon name="external" size={15} />;
     if (id === 'pending') return <Icon name="sparkles" size={15} />;
     if (id === 'important') return <Icon name="star" size={15} />;
+    if (id === 'notes') return <Icon name="quote" size={15} />;
+    if (id === 'annotations') return <Icon name="tag" size={15} />;
     return <span className={'rstat ' + id} />;
   };
-  const readingFilters: Filter[] = ['toRead', 'reading', 'read'];
-  const otherFilters: Filter[] = ['important', 'pdf', 'oa', 'pending'];
+
+  const hasAnyFilter = Boolean(query || facets.length || folder || tagFilter);
+  const heading = tagFilter
+    ? `#${tagFilter}`
+    : folder
+      ? folder
+      : facets.length === 1
+        ? FACET_LABELS[facets[0]]
+        : facets.length > 1
+          ? 'Filtros combinados'
+          : 'Todos os itens';
+  const headingDetail =
+    facets.length > 1 || (facets.length === 1 && (tagFilter || folder)) ? ` · ${facets.map((f) => FACET_LABELS[f]).join(' + ')}` : '';
+  const mobileFacetValue = facets.length === 1 ? facets[0] : 'all';
+  const bulkReadToggle: 'read' | 'toRead' = selectedItems.some((it) => (it.readingStatus ?? 'toRead') !== 'read') ? 'read' : 'toRead';
 
   return (
-    <div className="app">
+    <div className={'app' + (selectedIds.size ? ' has-bulk' : '')}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">L</span>
           <b className="brand-name">LitSpace</b>
         </div>
 
-        <div className="global-search">
-          <Icon name="search" size={15} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar título, autor, DOI, palavra-chave, tag…"
-            aria-label="Buscar na biblioteca"
-          />
-          {query && (
-            <button className="search-clear" onClick={() => setQuery('')} aria-label="Limpar busca">
-              <Icon name="x" size={14} />
-            </button>
+        <div
+          className="search-wrap"
+          onFocus={() => setSearchOpen(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false);
+          }}
+        >
+          <div className="global-search">
+            <Icon name="search" size={15} />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar… autor:, ano:, tag:, is:pdf, &quot;frase&quot;, -excluir"
+              aria-label="Buscar na biblioteca"
+            />
+            {query ? (
+              <button className="search-clear" onClick={() => setQuery('')} aria-label="Limpar busca">
+                <Icon name="x" size={14} />
+              </button>
+            ) : (
+              <kbd className="search-kbd" title="Pressione / para buscar">/</kbd>
+            )}
+          </div>
+          {searchOpen && (
+            <div className="search-pop" role="dialog" aria-label="Sintaxe da busca">
+              <div className="sp-title">Buscar por campo <em>clique para inserir</em></div>
+              <div className="sp-grid">
+                {SEARCH_FIELDS.map((f) => (
+                  <button
+                    key={f.token}
+                    type="button"
+                    className="sp-item"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertSearchToken(f.token);
+                    }}
+                  >
+                    <code>{f.token}</code>
+                    <span>{f.label}</span>
+                    <em>{f.example}</em>
+                  </button>
+                ))}
+              </div>
+              <div className="sp-title">Atalhos <em>flags is:</em></div>
+              <div className="sp-chips">
+                {SEARCH_IS.map((f) => (
+                  <button
+                    key={f.token}
+                    type="button"
+                    className="fchip"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertSearchToken(f.token);
+                    }}
+                  >
+                    {f.token}
+                  </button>
+                ))}
+              </div>
+              <div className="sp-foot">
+                Use <code>"frase exata"</code> e <code>-termo</code> para excluir. Vários campos e filtros podem ser combinados.
+              </div>
+            </div>
           )}
         </div>
 
@@ -1039,10 +1304,27 @@ export default function App() {
           <div className="side-group">
             <h3>Leitura</h3>
             <nav className="side-nav">
-              {(['all', ...readingFilters] as Filter[]).map((id) => (
-                <button key={id} type="button" className={'side-item' + (filter === id ? ' active' : '')} onClick={() => setFilter(id)}>
-                  {filterIcon(id)}
-                  <span>{id === 'all' ? 'Todos' : FILTER_LABELS[id]}</span>
+              <button
+                type="button"
+                className={'side-item' + (facets.length === 0 ? ' active' : '')}
+                onClick={() => setFacets([])}
+                title="Mostrar todos os status de leitura"
+              >
+                <Icon name="book" size={15} />
+                <span>Todos</span>
+                <em>{counts.all}</em>
+              </button>
+              {STATUS_FACETS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={'side-item' + (facets.includes(id) ? ' active' : '')}
+                  aria-pressed={facets.includes(id)}
+                  onClick={() => toggleFacet(id)}
+                  title={`${FACET_LABELS[id]} · clique para combinar filtros`}
+                >
+                  {facetIcon(id)}
+                  <span>{FACET_LABELS[id]}</span>
                   <em>{counts[id]}</em>
                 </button>
               ))}
@@ -1050,12 +1332,19 @@ export default function App() {
           </div>
 
           <div className="side-group">
-            <h3>Filtros</h3>
+            <h3>Filtros <em className="side-hint">combináveis</em></h3>
             <nav className="side-nav">
-              {otherFilters.map((id) => (
-                <button key={id} type="button" className={'side-item' + (filter === id ? ' active' : '')} onClick={() => setFilter(id)}>
-                  {filterIcon(id)}
-                  <span>{FILTER_LABELS[id]}</span>
+              {OTHER_FACETS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={'side-item' + (facets.includes(id) ? ' active' : '')}
+                  aria-pressed={facets.includes(id)}
+                  onClick={() => toggleFacet(id)}
+                  title={`${FACET_LABELS[id]} · clique para combinar filtros`}
+                >
+                  {facetIcon(id)}
+                  <span>{FACET_LABELS[id]}</span>
                   <em>{counts[id]}</em>
                 </button>
               ))}
@@ -1140,11 +1429,59 @@ export default function App() {
         <section className="center">
           <div className="center-head">
             <div className="view-title">
-              <b>{tagFilter ? `#${tagFilter}` : folder ?? FILTER_LABELS[filter]}</b>
-              <span>{filteredItems.length}{tagFilter || folder ? ` · ${FILTER_LABELS[filter]}` : ''}</span>
+              <b>{heading}</b>
+              <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
-              <button type="button" className="btn sm" onClick={openExport} disabled={!ready || library.items.length === 0} title="Exportar para LitSpace, SpaceCite ou Zotero">
+              <div className="filters-wrap">
+                <button
+                  type="button"
+                  className={'btn sm' + (facets.length ? ' on' : '')}
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  disabled={!ready}
+                  aria-expanded={filtersOpen}
+                  aria-haspopup="dialog"
+                  title="Filtros combináveis (F)"
+                >
+                  <Icon name="filter" size={14} /> Filtros{facets.length ? ` (${facets.length})` : ''}
+                </button>
+                {filtersOpen && (
+                  <>
+                    <div className="pop-backdrop" onClick={() => setFiltersOpen(false)} />
+                    <div className="filters-pop" role="dialog" aria-label="Filtros combináveis">
+                      <div className="fp-title">Status de leitura <em>somam entre si</em></div>
+                      {STATUS_FACETS.map((id) => (
+                        <label key={id} className={'fp-row' + (facets.includes(id) ? ' on' : '')}>
+                          <input type="checkbox" checked={facets.includes(id)} onChange={() => toggleFacet(id)} />
+                          <span className="fp-label">{facetIcon(id)} {FACET_LABELS[id]}</span>
+                          <em>{scopedFacetCounts[id]}</em>
+                        </label>
+                      ))}
+                      <div className="fp-title">Outros filtros <em>combinam com o status</em></div>
+                      {OTHER_FACETS.map((id) => (
+                        <label key={id} className={'fp-row' + (facets.includes(id) ? ' on' : '')}>
+                          <input type="checkbox" checked={facets.includes(id)} onChange={() => toggleFacet(id)} />
+                          <span className="fp-label">{facetIcon(id)} {FACET_LABELS[id]}</span>
+                          <em>{scopedFacetCounts[id]}</em>
+                        </label>
+                      ))}
+                      <div className="fp-foot">
+                        <span>Também combine com pastas, tags e busca.</span>
+                        {facets.length > 0 && (
+                          <button type="button" className="link-btn" onClick={() => setFacets([])}>Limpar filtros</button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => openExport()}
+                disabled={!ready || library.items.length === 0}
+                title="Exportar para LitSpace, SpaceCite ou Zotero (E)"
+              >
                 <Icon name="download" size={14} /> Exportar
               </button>
               <details className="more-menu">
@@ -1172,6 +1509,14 @@ export default function App() {
                   >
                     <Icon name="columns" size={13} /> Matriz de trechos{matrixStats.totalTagged ? ` (${matrixStats.totalTagged})` : ''}
                   </button>
+                  <div className="mp-divider" />
+                  <div className="mp-keys" aria-label="Atalhos de teclado">
+                    <span><kbd>/</kbd> Buscar</span>
+                    <span><kbd>A</kbd> Adicionar</span>
+                    <span><kbd>F</kbd> Filtros</span>
+                    <span><kbd>E</kbd> Exportar</span>
+                    <span><kbd>Esc</kbd> Limpar seleção</span>
+                  </div>
                 </div>
               </details>
             </div>
@@ -1179,6 +1524,11 @@ export default function App() {
 
           <div className="center-sub">
             <div className="active-filters">
+              {facets.map((f) => (
+                <button key={f} type="button" className="fchip" onClick={() => toggleFacet(f)} title="Remover filtro">
+                  {FACET_LABELS[f]} <Icon name="x" size={11} />
+                </button>
+              ))}
               {tagFilter && (
                 <button type="button" className="fchip" onClick={() => setTagFilter(null)}>
                   #{tagFilter} <Icon name="x" size={11} />
@@ -1194,29 +1544,23 @@ export default function App() {
                   “{query}” <Icon name="x" size={11} />
                 </button>
               )}
-              {filter !== 'all' && (
-                <button type="button" className="fchip" onClick={() => setFilter('all')}>
-                  {FILTER_LABELS[filter]} <Icon name="x" size={11} />
-                </button>
-              )}
-              {(query || filter !== 'all' || folder || tagFilter) && (
-                <button type="button" className="link-btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); setTagFilter(null); }}>Limpar</button>
+              {hasAnyFilter && (
+                <button type="button" className="link-btn" onClick={clearAllFilters}>Limpar</button>
               )}
             </div>
             <select
               className="mob-filter"
               aria-label="Filtrar"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value as Filter)}
+              value={mobileFacetValue}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFacets(v === 'all' ? [] : [v as FacetKey]);
+              }}
             >
               <option value="all">Todos</option>
-              <option value="toRead">A ler</option>
-              <option value="reading">Lendo</option>
-              <option value="read">Lido</option>
-              <option value="important">Importantes</option>
-              <option value="pdf">Com PDF</option>
-              <option value="oa">Acesso aberto</option>
-              <option value="pending">Pendentes</option>
+              {FACET_KEYS.map((id) => (
+                <option key={id} value={id}>{FACET_LABELS[id]}</option>
+              ))}
             </select>
             <label className="sortbox">
               Ordenar
@@ -1235,20 +1579,24 @@ export default function App() {
               <div className="list-empty">
                 {library.items.length === 0 ? (
                   <>
+                    <EmptyArt kind="library" />
                     <h3>Sua biblioteca está vazia</h3>
-                    <p>Adicione por DOI, título, PDF ou arquivo do Zotero.</p>
+                    <p>Adicione por DOI, título, PDF ou arquivo do Zotero. Tudo fica salvo no seu repositório do GitHub.</p>
                     <button type="button" className="btn primary" onClick={() => openAdd('doi')}><Icon name="plus" size={15} /> Adicionar referência</button>
                   </>
                 ) : (
                   <>
+                    <EmptyArt kind="search" />
                     <h3>Nenhum resultado{query ? ` para “${query}”` : ''}</h3>
-                    <button type="button" className="btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); setTagFilter(null); }}>Limpar busca e filtros</button>
+                    <p>Revise os termos da busca, tente um operador como <code>autor:</code> ou remova filtros ativos.</p>
+                    <button type="button" className="btn" onClick={clearAllFilters}>Limpar busca e filtros</button>
                   </>
                 )}
               </div>
             )}
             {filteredItems.map((it) => {
               const selected = it.id === selectedId;
+              const bulkChecked = selectedIds.has(it.id);
               const rs = it.readingStatus ?? 'toRead';
               const hasNotes = Boolean(it.notes?.trim()) || Object.values(it.review ?? {}).some((v) => Boolean(v && String(v).trim()));
               const annCount = it.annotations?.length ?? 0;
@@ -1264,7 +1612,7 @@ export default function App() {
                   role="listitem"
                   tabIndex={0}
                   aria-current={selected ? 'true' : undefined}
-                  className={'item-row' + (selected ? ' selected' : '')}
+                  className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '')}
                   onClick={() => setSelectedId(it.id)}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return;
@@ -1274,6 +1622,15 @@ export default function App() {
                     }
                   }}
                 >
+                  <input
+                    type="checkbox"
+                    className="row-check"
+                    checked={bulkChecked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleSelect(it.id)}
+                    aria-label={`Selecionar ${it.title || 'item'} para ações em lote`}
+                    title="Selecionar para ações em lote"
+                  />
                   <button
                     type="button"
                     className={'rstat btn-rstat ' + rs}
@@ -1288,15 +1645,15 @@ export default function App() {
                     <div className="item-title">{it.title || <span className="missing">Sem título</span>}</div>
                     <div className="item-meta">
                       {it.authors.length > 0 ? (
-                        <button type="button" className="meta-btn" onClick={pick(firstAuthor)} title={`Filtrar por ${firstAuthor}`}>
+                        <button type="button" className="meta-btn" onClick={pick(`autor:"${firstAuthor}"`)} title={`Filtrar por ${firstAuthor}`}>
                           {formatAuthorsShort(it.authors, 3)}
                         </button>
                       ) : null}
                       {it.year ? (
-                        <span className="meta-sep"> · <button type="button" className="meta-btn" onClick={pick(String(it.year))} title={`Filtrar por ${it.year}`}>{it.year}</button></span>
+                        <span className="meta-sep"> · <button type="button" className="meta-btn" onClick={pick(`ano:${it.year}`)} title={`Filtrar por ${it.year}`}>{it.year}</button></span>
                       ) : null}
                       {it.source ? (
-                        <span className="meta-sep"> · <button type="button" className="meta-btn source" onClick={pick(it.source)} title={`Filtrar por ${it.source}`}>{it.source}</button></span>
+                        <span className="meta-sep"> · <button type="button" className="meta-btn source" onClick={pick(`periódico:"${it.source}"`)} title={`Filtrar por ${it.source}`}>{it.source}</button></span>
                       ) : null}
                       {!it.authors.length && !it.year && !it.source ? <span>Sem metadados</span> : null}
                     </div>
@@ -1384,8 +1741,127 @@ export default function App() {
           onOpenAddPdf={() => openAdd('pdf')}
           onBack={() => setSelectedId(null)}
           folders={folders}
+          onToast={toast}
+          hasPrev={selectedIndex > 0}
+          hasNext={selectedIndex >= 0 && selectedIndex < filteredItems.length - 1}
+          onPrev={() => {
+            const prev = selectedIndex > 0 ? filteredItems[selectedIndex - 1] : null;
+            if (prev) setSelectedId(prev.id);
+          }}
+          onNext={() => {
+            const next = selectedIndex >= 0 ? filteredItems[selectedIndex + 1] : null;
+            if (next) setSelectedId(next.id);
+          }}
         />
       </main>
+
+      {selectedIds.size > 0 && (
+        <div className="bulk-bar" role="region" aria-label="Ações para itens selecionados">
+          <div className="bb-count">
+            <b>{selectedIds.size}</b> selecionado{selectedIds.size > 1 ? 's' : ''}
+          </div>
+          <div className="bb-actions">
+            <button type="button" className="bb-btn" onClick={() => openExport('selected')} title="Exportar os selecionados">
+              <Icon name="download" size={14} /> Exportar
+            </button>
+            <button
+              type="button"
+              className={'bb-btn' + (bulkPanel === 'tag' ? ' active' : '')}
+              onClick={() => setBulkPanel(bulkPanel === 'tag' ? null : 'tag')}
+              aria-expanded={bulkPanel === 'tag'}
+            >
+              <Icon name="tag" size={14} /> Adicionar tag
+            </button>
+            <button
+              type="button"
+              className={'bb-btn' + (bulkPanel === 'folder' ? ' active' : '')}
+              onClick={() => setBulkPanel(bulkPanel === 'folder' ? null : 'folder')}
+              aria-expanded={bulkPanel === 'folder'}
+            >
+              <Icon name="folder" size={14} /> Mover para pasta
+            </button>
+            <button
+              type="button"
+              className="bb-btn"
+              onClick={() => void bulkSetStatus(bulkReadToggle)}
+              disabled={saving || !selectedItems.length}
+              title={bulkReadToggle === 'read' ? 'Marcar selecionados como lidos' : 'Marcar selecionados como a ler'}
+            >
+              <Icon name={bulkReadToggle === 'read' ? 'check' : 'book'} size={14} />{' '}
+              {bulkReadToggle === 'read' ? 'Marcar lidos' : 'Marcar a ler'}
+            </button>
+            <button
+              type="button"
+              className="bb-btn danger"
+              onClick={() => {
+                if (selectedItems.length) setDeleteTarget({ kind: 'bulk', item: selectedItems[0], items: selectedItems });
+              }}
+              disabled={saving || !selectedItems.length}
+            >
+              <Icon name="trash" size={14} /> Excluir
+            </button>
+          </div>
+          {bulkPanel === 'tag' && (
+            <form
+              className="bb-input"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void bulkAddTag(bulkTag);
+              }}
+            >
+              <input
+                className="input"
+                autoFocus
+                list="bulk-tag-list"
+                placeholder="Tag para os selecionados…"
+                value={bulkTag}
+                onChange={(e) => setBulkTag(e.target.value)}
+                aria-label="Tag para os itens selecionados"
+              />
+              <datalist id="bulk-tag-list">
+                {topTags.map(([t]) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+              <button className="btn primary sm" type="submit" disabled={!bulkTag.trim() || saving}>Aplicar tag</button>
+            </form>
+          )}
+          {bulkPanel === 'folder' && (
+            <form
+              className="bb-input"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void bulkAddFolder(bulkFolder);
+              }}
+            >
+              <input
+                className="input"
+                autoFocus
+                list="bulk-folder-list"
+                placeholder="Pasta de destino…"
+                value={bulkFolder}
+                onChange={(e) => setBulkFolder(e.target.value)}
+                aria-label="Pasta para os itens selecionados"
+              />
+              <datalist id="bulk-folder-list">
+                {folders.map((f) => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
+              <button className="btn primary sm" type="submit" disabled={!bulkFolder.trim() || saving}>Mover</button>
+            </form>
+          )}
+          <button
+            type="button"
+            className="icon-btn bb-close"
+            onClick={clearSelection}
+            title="Limpar seleção (Esc)"
+            aria-label="Limpar seleção"
+          >
+            <Icon name="x" size={15} />
+          </button>
+        </div>
+      )}
 
       {modal === 'add' && (
         <AddModal
@@ -1407,6 +1883,7 @@ export default function App() {
           onScope={setExportScope}
           filteredCount={filteredItems.length}
           allCount={library.items.length}
+          selectedCount={selectedItems.length}
           onCancel={() => setModal(null)}
           onConfirm={runExport}
         />
@@ -1450,17 +1927,40 @@ export default function App() {
           </Suspense>
         );
       })()}
-      {deleteTarget && (
-        <DeleteModal
-          title={deleteTarget.kind === 'item' ? 'Excluir item da biblioteca e do GitHub?' : 'Remover anexo do GitHub?'}
-          itemTitle={deleteTarget.kind === 'item' ? deleteTarget.item.title : deleteTarget.attachment?.name || ''}
-          attachments={deleteTarget.kind === 'item' ? deleteTarget.item.attachments : deleteTarget.attachment ? [deleteTarget.attachment] : []}
-          mode={mode}
-          kind={deleteTarget.kind}
-          onCancel={() => setDeleteTarget(null)}
-          onConfirm={confirmDelete}
-        />
-      )}
+      {deleteTarget && (() => {
+        const bulkList = deleteTarget.kind === 'bulk' ? deleteTarget.items ?? [] : [];
+        const title =
+          deleteTarget.kind === 'bulk'
+            ? `Excluir ${bulkList.length} item(ns) da biblioteca${mode === 'github' ? ' e do GitHub' : ''}?`
+            : deleteTarget.kind === 'item'
+              ? `Excluir item da biblioteca${mode === 'github' ? ' e do GitHub' : ''}?`
+              : `Remover anexo${mode === 'github' ? ' do GitHub' : ''}?`;
+        const itemTitle =
+          deleteTarget.kind === 'bulk'
+            ? bulkList.slice(0, 3).map((it) => it.title || '(sem título)').join('; ') + (bulkList.length > 3 ? `; +${bulkList.length - 3}` : '')
+            : deleteTarget.kind === 'item'
+              ? deleteTarget.item.title
+              : deleteTarget.attachment?.name || '';
+        const attachments =
+          deleteTarget.kind === 'bulk'
+            ? bulkList.flatMap((it) => it.attachments)
+            : deleteTarget.kind === 'item'
+              ? deleteTarget.item.attachments
+              : deleteTarget.attachment
+                ? [deleteTarget.attachment]
+                : [];
+        return (
+          <DeleteModal
+            title={title}
+            itemTitle={itemTitle}
+            attachments={attachments}
+            mode={mode}
+            kind={deleteTarget.kind}
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={confirmDelete}
+          />
+        );
+      })()}
       {conflict && (
         <ConflictModal
           onCancel={() => setConflict(null)}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pdfjs } from '../lib/pdfjs';
 import { canonicalTag } from '../lib/matrix';
+import { flattenOutline, searchPages, type OutlineEntry, type PdfSearchResult } from '../lib/pdfnav';
 import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, tagColorIndex, uid, uniqueStrings } from '../lib/util';
 import type { Annotation, AnnotationColor, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
 import { Icon } from './Icon';
@@ -266,11 +267,21 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
   const [pendingStyle, setPendingStyle] = useState<AnnotationStyle>('highlight');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState('1');
+  const [sideTab, setSideTab] = useState<'ficha' | 'annotations' | 'outline' | 'search'>('ficha');
+  const [outline, setOutline] = useState<OutlineEntry[] | null>(null);
+  const [outlineError, setOutlineError] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searchResult, setSearchResult] = useState<PdfSearchResult | null>(null);
+  const [searchingPdf, setSearchingPdf] = useState(false);
+  const [searchProgress, setSearchProgress] = useState('');
+  const [searchError, setSearchError] = useState('');
+  const [hitIndex, setHitIndex] = useState(0);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const pageWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const pageTextCacheRef = useRef<Map<number, string>>(new Map());
 
   /* Trava a rolagem da página ao fundo enquanto o leitor está aberto. */
   useEffect(() => {
@@ -313,6 +324,15 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
     setPageInput('1');
     setFitMode(true);
     setActiveId(null);
+    setSideTab('ficha');
+    setOutline(null);
+    setOutlineError('');
+    setSearchResult(null);
+    setSearchTerm('');
+    setSearchError('');
+    setSearchingPdf(false);
+    setHitIndex(0);
+    pageTextCacheRef.current = new Map();
     (async () => {
       try {
         const blob = await loadBlob(attachment);
@@ -364,6 +384,42 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
       }, 0);
     };
   }, [attachment.id, loadBlob]);
+
+  /* Lê o sumário embutido no PDF (outline) e resolve as páginas de cada entrada. */
+  useEffect(() => {
+    if (!doc) {
+      setOutline(null);
+      return;
+    }
+    let cancelled = false;
+    setOutline(null);
+    setOutlineError('');
+    (async () => {
+      try {
+        const raw = await doc.getOutline();
+        if (cancelled) return;
+        if (!raw || !raw.length) {
+          setOutline([]);
+          return;
+        }
+        const entries = await flattenOutline(raw, async (dest: unknown) => {
+          const resolved = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
+          if (!Array.isArray(resolved) || !resolved.length) return null;
+          const idx = await doc.getPageIndex(resolved[0]);
+          return typeof idx === 'number' ? idx + 1 : null;
+        });
+        if (!cancelled) setOutline(entries);
+      } catch (e) {
+        if (!cancelled) {
+          setOutline([]);
+          setOutlineError(e instanceof Error ? e.message : 'Não foi possível ler o sumário.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [doc]);
 
   const fitScale = useMemo(() => {
     if (!base.w || !base.h || !stageW) return 1;
@@ -471,12 +527,75 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
     [scale],
   );
 
+  /** Extrai (e memoriza) o texto de uma página para a busca textual. */
+  const extractPageText = useCallback(async (targetDoc: any, pageNumber: number): Promise<string> => {
+    const cache = pageTextCacheRef.current;
+    const cached = cache.get(pageNumber);
+    if (cached != null) return cached;
+    const page = await targetDoc.getPage(pageNumber);
+    const content = await page.getTextContent();
+    let out = '';
+    for (const item of (content.items ?? []) as Array<{ str?: string; hasEOL?: boolean }>) {
+      if (typeof item.str !== 'string') continue;
+      out += item.str;
+      out += item.hasEOL ? '\n' : ' ';
+    }
+    const text = out.replace(/[ \t]+/g, ' ').trim();
+    cache.set(pageNumber, text);
+    return text;
+  }, []);
+
+  const runPdfSearch = useCallback(
+    async (rawTerm?: string) => {
+      const term = String(rawTerm ?? searchTerm).trim();
+      if (!doc || !term || searchingPdf) return;
+      setSearchError('');
+      setSearchResult(null);
+      setSearchingPdf(true);
+      setHitIndex(0);
+      try {
+        const total = doc.numPages;
+        const texts: string[] = [];
+        for (let i = 1; i <= total; i++) {
+          setSearchProgress(`${i}/${total}`);
+          texts.push(await extractPageText(doc, i));
+          // Cede o event loop de tempos em tempos para a interface não travar em PDFs longos.
+          if (i % 4 === 0) await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+        const result = searchPages(texts, term, 2);
+        setSearchResult(result);
+        if (result.pages.length > 0) {
+          setHitIndex(0);
+          goToPage(result.pages[0].page);
+        }
+      } catch (e) {
+        setSearchError(e instanceof Error ? e.message : 'Falha ao buscar no PDF.');
+      } finally {
+        setSearchingPdf(false);
+        setSearchProgress('');
+      }
+    },
+    [doc, extractPageText, goToPage, searchTerm, searchingPdf],
+  );
+
+  const pageHits = searchResult?.pages ?? [];
+  const goToHit = useCallback(
+    (idx: number) => {
+      if (!pageHits.length) return;
+      const next = ((idx % pageHits.length) + pageHits.length) % pageHits.length;
+      setHitIndex(next);
+      goToPage(pageHits[next].page);
+    },
+    [goToPage, pageHits],
+  );
+
   /* Atalhos de teclado. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       if (e.key === 'Escape') {
+        if (typing) return;
         if (pending) setPending(null);
         else onClose();
         return;
@@ -725,32 +844,227 @@ export function PdfViewer({ item, attachment, annotations, knownTags, initialPag
         </div>
 
         <aside className="pdf-side">
-          <PdfMetaPanel item={item} />
-          <div className="pdf-side-head">
-            <strong>Marcações</strong>
-            <span className="count-pill">{annotations.length}</span>
+          <div className="pdf-tabs" role="tablist" aria-label="Painéis do leitor">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sideTab === 'ficha'}
+              className={'pdf-tab' + (sideTab === 'ficha' ? ' active' : '')}
+              onClick={() => setSideTab('ficha')}
+              title="Ficha do artigo"
+            >
+              Ficha
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sideTab === 'annotations'}
+              className={'pdf-tab' + (sideTab === 'annotations' ? ' active' : '')}
+              onClick={() => setSideTab('annotations')}
+              title="Marcações no PDF"
+            >
+              Marcações <em>{annotations.length}</em>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sideTab === 'outline'}
+              className={'pdf-tab' + (sideTab === 'outline' ? ' active' : '')}
+              onClick={() => setSideTab('outline')}
+              title="Sumário do PDF"
+            >
+              Sumário
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sideTab === 'search'}
+              className={'pdf-tab' + (sideTab === 'search' ? ' active' : '')}
+              onClick={() => setSideTab('search')}
+              title="Buscar no texto do PDF"
+            >
+              Buscar
+            </button>
           </div>
-          <p className="pdf-side-hint">
-            Selecione um trecho para marcar. Dê uma tag ao card para alimentar a coluna da matriz de síntese; clique numa marcação
-            para ir até a página.
-          </p>
-          {sortedAnnotations.length === 0 ? (
-            <p className="pdf-side-empty">Nenhuma marcação neste PDF ainda.</p>
-          ) : (
-            <div className="ann-list">
-              {sortedAnnotations.map((ann) => (
-                <AnnotationCard
-                  key={ann.id}
-                  ann={ann}
-                  active={activeId === ann.id}
-                  knownTags={tagOptions}
-                  onJump={() => jumpTo(ann)}
-                  onUpdate={(patch) => updateAnnotation(ann.id, patch)}
-                  onDelete={() => deleteAnnotation(ann.id)}
-                />
-              ))}
+
+          {sideTab === 'ficha' && (
+            <div className="pdf-pane pdf-pane-ficha">
+              <PdfMetaPanel item={item} />
+              <p className="pdf-side-hint">
+                Fichamento, notas, tags, pastas e exportação ficam no painel do item na biblioteca (clique fora do leitor ou feche-o).
+              </p>
             </div>
           )}
+
+          {sideTab === 'annotations' && (
+            <div className="pdf-pane pdf-pane-ann">
+              <div className="pdf-side-head">
+                <strong>Marcações</strong>
+                <span className="count-pill">{annotations.length}</span>
+              </div>
+              <p className="pdf-side-hint">
+                Selecione um trecho para marcar. Dê uma tag ao card para alimentar a coluna da matriz de síntese; clique numa
+                marcação para ir até a página.
+              </p>
+              {sortedAnnotations.length === 0 ? (
+                <div className="pdf-pane-empty">
+                  <Icon name="quote" size={20} />
+                  <p>Nenhuma marcação neste PDF ainda. Selecione um trecho na página para destacar, sublinhar ou tachar.</p>
+                </div>
+              ) : (
+                <div className="ann-list">
+                  {sortedAnnotations.map((ann) => (
+                    <AnnotationCard
+                      key={ann.id}
+                      ann={ann}
+                      active={activeId === ann.id}
+                      knownTags={tagOptions}
+                      onJump={() => jumpTo(ann)}
+                      onUpdate={(patch) => updateAnnotation(ann.id, patch)}
+                      onDelete={() => deleteAnnotation(ann.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {sideTab === 'outline' && (
+            <div className="pdf-pane pdf-pane-outline">
+              {outline === null ? (
+                <p className="pdf-side-hint"><span className="spinner dark" /> Lendo sumário do PDF…</p>
+              ) : outline.length === 0 ? (
+                <div className="pdf-pane-empty">
+                  <Icon name="list" size={20} />
+                  <p>{outlineError || 'Este PDF não tem sumário embutido. Use a aba Buscar ou o número da página na barra superior.'}</p>
+                </div>
+              ) : (
+                <nav className="outline-list" aria-label="Sumário do PDF">
+                  {outline.map((entry, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className="outline-item"
+                      style={{ paddingLeft: 10 + Math.min(entry.depth, 5) * 12 }}
+                      onClick={() => entry.page != null && goToPage(entry.page)}
+                      disabled={entry.page == null}
+                      title={entry.page != null ? `Ir para a página ${entry.page}` : 'Sem página'}
+                    >
+                      <span
+                        className="outline-title"
+                        style={{ fontWeight: entry.bold ? 700 : undefined, fontStyle: entry.italic ? 'italic' : undefined }}
+                      >
+                        {entry.title}
+                      </span>
+                      {entry.page != null && <em>{entry.page}</em>}
+                    </button>
+                  ))}
+                </nav>
+              )}
+            </div>
+          )}
+
+          {sideTab === 'search' && (
+            <div className="pdf-pane pdf-pane-search">
+              <form
+                className="pdf-search-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runPdfSearch();
+                }}
+              >
+                <div className="search-row">
+                  <input
+                    className="input"
+                    placeholder="Buscar no PDF…"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    aria-label="Buscar termo no PDF"
+                    disabled={!doc || searchingPdf}
+                  />
+                  <button type="submit" className="btn primary sm" disabled={!doc || !searchTerm.trim() || searchingPdf}>
+                    {searchingPdf ? 'Buscando…' : 'Buscar'}
+                  </button>
+                </div>
+              </form>
+              {searchError && <div className="alert">{searchError}</div>}
+              {searchingPdf && (
+                <p className="pdf-side-hint">
+                  <span className="spinner dark" /> Extraindo o texto do PDF ({searchProgress || '…'} páginas)…
+                </p>
+              )}
+              {searchResult && !searchingPdf && (
+                <div className="pdf-hits-head">
+                  {searchResult.total > 0 ? (
+                    <>
+                      <span>
+                        <b>{searchResult.total}</b> ocorrência(s) em {searchResult.pages.length} página(s)
+                      </span>
+                      <div className="pdf-hits-nav">
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => goToHit(hitIndex - 1)}
+                          title="Página anterior com resultado"
+                          aria-label="Resultado anterior"
+                        >
+                          ‹
+                        </button>
+                        <span>{hitIndex + 1}/{searchResult.pages.length}</span>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => goToHit(hitIndex + 1)}
+                          title="Próxima página com resultado"
+                          aria-label="Próximo resultado"
+                        >
+                          ›
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <span>Nenhuma ocorrência de “{searchResult.term}”.</span>
+                  )}
+                </div>
+              )}
+              {searchResult && searchResult.pages.length > 0 && (
+                <div className="pdf-hits">
+                  {searchResult.pages.map((hit, idx) => (
+                    <div key={hit.page} className={'pdf-hit' + (idx === hitIndex ? ' active' : '')}>
+                      <button
+                        type="button"
+                        className="pdf-hit-page"
+                        onClick={() => goToHit(idx)}
+                        title={`Ir para a página ${hit.page}`}
+                      >
+                        p. {hit.page} <em>{hit.count}×</em>
+                      </button>
+                      {hit.snippets.map((s, i) => (
+                        <button
+                          type="button"
+                          key={i}
+                          className="pdf-hit-snippet"
+                          onClick={() => goToHit(idx)}
+                          title={`Abrir a página ${hit.page}`}
+                        >
+                          {s.before}
+                          <mark>{s.match}</mark>
+                          {s.after}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!searchResult && !searchingPdf && !searchError && (
+                <div className="pdf-pane-empty">
+                  <Icon name="search" size={20} />
+                  <p>Digite uma palavra ou frase para procurar em todas as páginas do PDF. A busca ignora acentos e maiúsculas.</p>
+                </div>
+              )}
+            </div>
+          )}
+
           <datalist id="ann-tag-options">
             {tagOptions.map((t) => (
               <option key={t} value={t} />

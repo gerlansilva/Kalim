@@ -20,7 +20,15 @@ type IconName =
   | 'alert'
   | 'info'
   | 'star'
-  | 'columns';
+  | 'columns'
+  | 'filter'
+  | 'copy'
+  | 'list'
+  | 'tag'
+  | 'paste'
+  | 'chevronLeft'
+  | 'chevronRight'
+  | 'quote';
 
 const PATHS: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
@@ -43,6 +51,14 @@ const PATHS: Record<IconName, string> = {
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v5m0-8h.01',
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z',
   columns: 'M4 5h16v14H4V5Zm5.3 0v14M14.7 5v14',
+  filter: 'M4 5h16l-6 7.5V19l-4 2v-8.5L4 5Z',
+  copy: 'M9 9h11v11H9V9ZM5 15H4V4h11v1',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  tag: 'M3 12V4h8l10 10-8 8L3 12Zm5-3h.01',
+  paste: 'M9 4h6v3H9V4ZM7 5H5v15h14V5h-2M9 12h6m-6 4h4',
+  chevronLeft: 'm14 6-6 6 6 6',
+  chevronRight: 'm10 6 6 6-6 6',
+  quote: 'M5 11h5v5H5v-5Zm0 0c0-3 1.6-5 4.5-6M14 11h5v5h-5v-5Zm0 0c0-3 1.6-5 4.5-6',
 };
 
 export function Icon({ name, size = 16, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {

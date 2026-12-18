@@ -9,11 +9,18 @@ import { detectFormat, findDuplicate, parseImportText } from '../src/lib/importe
 import { DemoStorage, GitHubStorage, base64ToBytes, bytesToBase64, normalizeRepoPath, seedLibrary } from '../src/lib/storage';
 import { ConflictError } from '../src/types';
 import { buildMatrix, canonicalTag, collectAnnotationTags, matrixToCsv, matrixToMarkdown } from '../src/lib/matrix';
+import { analyzePaste } from '../src/lib/importers';
+import { abntCitation, citationKeyFor } from '../src/lib/citations';
+import { facetCounts, matchesFacets, matchesQuery, parseQuery, type FacetKey } from '../src/lib/search';
+import { flattenOutline, searchPages } from '../src/lib/pdfnav';
 import {
   abstractFromInvertedIndex,
+  canonicalPdfName,
   countryName,
   extractDoisFromText,
+  fixTitleCase,
   formatAuthorScopus,
+  isShoutyTitle,
   normalizeDoi,
   normalizeTitle,
   stripHtml,
@@ -674,6 +681,10 @@ describe('GitHubStorage', () => {
       expect(files.has(att.repoPath!)).toBe(true);
       expect(att.size).toBe(6);
 
+      const renamed = await storage.uploadPdf(new File([bytes], 'scan0101.pdf', { type: 'application/pdf' }), 'zupic2015bibliometric.pdf');
+      expect(renamed.repoPath).toMatch(/^biblioteca\/attachments\/zupic2015bibliometric-[a-z0-9]+\.pdf$/);
+      expect(files.has(renamed.repoPath!)).toBe(true);
+
       const blob = await storage.getAttachmentBlob(att);
       expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
 
@@ -820,5 +831,212 @@ describe('matriz de síntese (tags de marcações)', () => {
     expect(countryName('US')).toBe('Estados Unidos');
     expect(countryName('')).toBe('');
     expect(countryName('Brasil')).toBe('Brasil');
+  });
+});
+
+describe('busca com operadores e filtros combináveis', () => {
+  const paper = baseItem({
+    id: 'p1',
+    title: 'Bibliometrix: an R-tool for science mapping',
+    readingStatus: 'read',
+    annotations: [{ id: 'an1', attachmentId: 'a1', page: 1, text: 'trecho', color: 'yellow', rects: [], created: '2026-01-01' }],
+    notes: 'Revisão sistemática',
+    review: { method: 'Análise de co-citação' },
+  });
+  const other = baseItem({
+    id: 'p2',
+    title: 'Patent analysis and innovation',
+    authors: [{ name: 'Ana Souza', family: 'Souza', given: 'Ana' }],
+    year: 2022,
+    source: 'World Patent Information',
+    doi: '10.1016/j.wpi.2022.102088',
+    tags: ['patentes', 'importante'],
+    collections: ['Capítulo 2'],
+    keywords: ['patents'],
+    keywordsPlus: [],
+    notes: '',
+    review: {},
+    readingStatus: 'toRead',
+    attachments: [],
+    openAccess: { isOa: false },
+    enrichedAt: undefined,
+    annotations: [],
+  });
+  const items = [paper, other];
+
+  it('quebra a consulta em campos, frases e exclusões', () => {
+    const terms = parseQuery('autor:"Zupic" -tag:patentes ano:>=2015 "science mapping" https://doi.org/10.1177/1094428114562629');
+    expect(terms[0]).toMatchObject({ field: 'author', value: 'Zupic', neg: false });
+    expect(terms[1]).toMatchObject({ field: 'tag', value: 'patentes', neg: true });
+    expect(terms[2]).toMatchObject({ field: 'year', value: '>=2015' });
+    expect(terms[3]).toMatchObject({ value: 'science mapping' });
+    expect(terms[4].field).toBeUndefined();
+  });
+
+  it('filtra por campos, ano, tipo e flags is:', () => {
+    expect(matchesQuery(paper, 'autor:zupic')).toBe(true);
+    expect(matchesQuery(paper, 'autor:souza')).toBe(false);
+    expect(matchesQuery(paper, 'título:bibliometrix')).toBe(true);
+    expect(matchesQuery(paper, 'titulo:BIBLIOMETRIX')).toBe(true);
+    expect(matchesQuery(other, 'ano:2022')).toBe(true);
+    expect(matchesQuery(other, 'ano:2015-2020')).toBe(false);
+    expect(matchesQuery(paper, 'ano:>=2015')).toBe(true);
+    expect(matchesQuery(paper, 'ano:<2015')).toBe(false);
+    expect(matchesQuery(other, 'periódico:patent')).toBe(true);
+    expect(matchesQuery(other, 'tag:importante')).toBe(true);
+    expect(matchesQuery(other, 'pasta:"Capítulo 2"')).toBe(true);
+    expect(matchesQuery(paper, 'is:pdf')).toBe(true);
+    expect(matchesQuery(other, 'is:pdf')).toBe(false);
+    expect(matchesQuery(paper, 'is:fichado')).toBe(true);
+    expect(matchesQuery(paper, 'is:marcacoes')).toBe(true);
+    expect(matchesQuery(other, 'is:marcacoes')).toBe(false);
+  });
+
+  it('combina termos livres, frases, exclusão e DOI sem acento', () => {
+    expect(matchesQuery(paper, 'bibliometrix r-tool')).toBe(true);
+    expect(matchesQuery(paper, '"science mapping"')).toBe(true);
+    expect(matchesQuery(paper, 'bibliometrix -patent')).toBe(true);
+    expect(matchesQuery(paper, 'bibliometrix -mapping')).toBe(false);
+    expect(matchesQuery(other, '10.1016/j.wpi.2022.102088')).toBe(true);
+    expect(matchesQuery(paper, 'https://doi.org/10.1177/1094428114562629')).toBe(true);
+    expect(matchesQuery(other, 'doi:10.1016/j.wpi.2022.102088')).toBe(true);
+    expect(matchesQuery(paper, 'revisao sistematica')).toBe(true);
+    expect(matchesQuery(paper, '')).toBe(true);
+  });
+
+  it('cruza facetas (E) e soma status de leitura (OU)', () => {
+    expect(matchesFacets(paper, ['read'])).toBe(true);
+    expect(matchesFacets(other, ['read'])).toBe(false);
+    expect(matchesFacets(paper, ['read', 'toRead'])).toBe(true);
+    expect(matchesFacets(other, ['read', 'toRead'])).toBe(true);
+    expect(matchesFacets(paper, ['pdf', 'notes'])).toBe(true);
+    expect(matchesFacets(paper, ['pdf', 'oa'])).toBe(true);
+    expect(matchesFacets(other, ['pdf', 'notes'])).toBe(false);
+    expect(matchesFacets(other, ['important', 'pending'])).toBe(true);
+    expect(matchesFacets(paper, ['annotations'])).toBe(true);
+  });
+
+  it('conta itens por faceta', () => {
+    const counts = facetCounts(items);
+    const keys: FacetKey[] = ['toRead', 'reading', 'read', 'important', 'pdf', 'oa', 'pending', 'notes', 'annotations'];
+    expect(Object.keys(counts).sort()).toEqual([...keys].sort());
+    // paper: lido, com PDF, OA, com notas/fichamento e com marcações; other: a ler, importante e pendente.
+    expect(counts).toMatchObject({ toRead: 1, reading: 0, read: 1, important: 1, pdf: 1, oa: 1, pending: 1, notes: 1, annotations: 1 });
+  });
+});
+
+describe('citações rápidas', () => {
+  it('gera chave de citação e referência ABNT de artigo', () => {
+    const item = baseItem();
+    expect(citationKeyFor(item)).toBe('zupic2015bibliometric');
+    const abnt = abntCitation(item);
+    expect(abnt).toContain('ZUPIC, Ivan; ČATER, Tomaž. Bibliometric methods in management and organization.');
+    expect(abnt).toContain('Organizational Research Methods, v. 18, n. 3, p. 429-472, 2015.');
+    expect(abnt).toContain('Disponível em: https://doi.org/10.1177/1094428114562629.');
+  });
+
+  it('usa et al. com mais de três autores e completa livro', () => {
+    const many = baseItem({
+      authors: [
+        { name: 'A Um', family: 'Um', given: 'A' },
+        { name: 'B Dois', family: 'Dois', given: 'B' },
+        { name: 'C Três', family: 'Três', given: 'C' },
+        { name: 'D Quatro', family: 'Quatro', given: 'D' },
+      ],
+    });
+    expect(abntCitation(many).startsWith('UM, A et al.')).toBe(true);
+    const book = baseItem({
+      itemType: 'book',
+      title: 'Métodos de pesquisa',
+      authors: [{ name: 'Ana Souza', family: 'Souza', given: 'Ana' }],
+      source: undefined,
+      publisher: 'Editora Exemplo',
+      volume: undefined,
+      issue: undefined,
+      pages: undefined,
+      doi: undefined,
+      url: undefined,
+      openAccess: null,
+      year: 2020,
+    });
+    expect(abntCitation(book)).toBe('SOUZA, Ana. Métodos de pesquisa. Editora Exemplo, 2020.');
+  });
+});
+
+describe('navegação no PDF (busca e sumário)', () => {
+  it('busca entre páginas ignorando acentos e maiúsculas', () => {
+    const pages = [
+      'Introdução ao tema. Ação educativa e formação.',
+      'Outro texto sem o termo.',
+      'AÇÃO EDUCATIVA aparece de novo e ação educativa também.',
+    ];
+    const res = searchPages(pages, 'acao educativa');
+    expect(res.total).toBe(3);
+    expect(res.pages.map((p) => p.page)).toEqual([1, 3]);
+    expect(res.pages[0].count).toBe(1);
+    expect(res.pages[0].snippets[0].match).toBe('Ação educativa');
+    expect(res.pages[0].snippets[0].before).toContain('Introdução');
+    expect(searchPages(pages, 'inexistente').total).toBe(0);
+    expect(searchPages(pages, '  ').total).toBe(0);
+  });
+
+  it('achata o outline com níveis e páginas resolvidas', async () => {
+    const flat = await flattenOutline(
+      [
+        { title: 'Introdução', dest: 1 },
+        {
+          title: 'Métodos',
+          dest: 2,
+          items: [{ title: 'Amostra', dest: 3 }, { title: 'Sem destino', items: [{ title: 'Neto', dest: 4 }] }],
+        },
+      ],
+      async (dest) => (typeof dest === 'number' ? dest + 10 : null),
+    );
+    expect(flat).toEqual([
+      { title: 'Introdução', page: 11, depth: 0 },
+      { title: 'Métodos', page: 12, depth: 0 },
+      { title: 'Amostra', page: 13, depth: 1 },
+      { title: 'Sem destino', page: null, depth: 1 },
+      { title: 'Neto', page: 14, depth: 2 },
+    ]);
+  });
+});
+
+describe('colar inteligente no adicionar', () => {
+  it('detecta BibTeX, RIS e CSL JSON', () => {
+    expect(analyzePaste('@article{x, title={A}}')).toMatchObject({ kind: 'bibliography', format: 'bibtex' });
+    expect(analyzePaste('TY  - JOUR\nTI  - Artigo\nER  -')).toMatchObject({ kind: 'bibliography', format: 'ris' });
+    expect(analyzePaste('[{"title":"A"}]')).toMatchObject({ kind: 'bibliography', format: 'csl-json' });
+    expect(analyzePaste('{"items":[{"title":"A"}]}')).toMatchObject({ kind: 'bibliography', format: 'csl-json' });
+  });
+
+  it('detecta DOIs e PMIDs', () => {
+    expect(analyzePaste('10.1177/1094428114562629\nhttps://doi.org/10.1016/j.joi.2017.08.007')).toMatchObject({
+      kind: 'dois',
+      dois: ['10.1177/1094428114562629', '10.1016/j.joi.2017.08.007'],
+    });
+    expect(analyzePaste('PMID: 28912345')).toMatchObject({ kind: 'pmids', pmids: ['28912345'] });
+    expect(analyzePaste('https://pubmed.ncbi.nlm.nih.gov/12345678/')).toMatchObject({ kind: 'pmids', pmids: ['12345678'] });
+    expect(analyzePaste('   ')).toEqual({ kind: 'empty' });
+    expect(analyzePaste('texto qualquer sem identificador')).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('nomes de PDF e correção de caixa do título', () => {
+  it('gera nome canônico para o PDF', () => {
+    expect(canonicalPdfName({ authors: [{ name: 'Ivan Zupic', family: 'Zupic', given: 'Ivan' }], year: 2015, title: 'Bibliometric methods' })).toBe(
+      'zupic2015bibliometric.pdf',
+    );
+    expect(canonicalPdfName({ authors: [], year: null, title: 'arquivo sem metadados' }, 'Meu Artigo_Final (2).pdf')).toBe('arquivo-sem-metadados.pdf');
+    expect(canonicalPdfName({ authors: [], year: null, title: '' }, 'Meu Artigo_Final (2).pdf')).toBe('meu-artigo-final-2.pdf');
+  });
+
+  it('corrige títulos em caixa alta preservando acrônimos', () => {
+    expect(isShoutyTitle('BIBLIOMETRIC METHODS IN MANAGEMENT AND ORGANIZATION')).toBe(true);
+    expect(isShoutyTitle('Bibliometric methods in management')).toBe(false);
+    expect(fixTitleCase('BIBLIOMETRIC METHODS IN MANAGEMENT AND ORGANIZATION')).toBe('Bibliometric methods in management and organization');
+    expect(fixTitleCase('BIBLIOMETRIX: AN R-TOOL FOR SCIENCE MAPPING')).toBe('Bibliometrix: an R-tool for science mapping');
+    expect(fixTitleCase('BIBLIOMETRIC METHODS IN THE USA')).toBe('Bibliometric methods in the USA');
+    expect(fixTitleCase('Título já normal')).toBe('Título já normal');
   });
 });

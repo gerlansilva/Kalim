@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import type { Item, Settings } from '../types';
 import { searchWorks, type SearchResult } from '../lib/enrich';
-import { parseImportText } from '../lib/importers';
+import { doisFromPmids } from '../lib/europepmc';
+import { analyzePaste, parseImportText } from '../lib/importers';
 import { formatAuthorsShort, itemTypeLabel } from '../lib/util';
 import { Icon } from './Icon';
 
@@ -29,14 +30,80 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [addingId, setAddingId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [importPreview, setImportPreview] = useState<{ filename: string; items: Item[]; error: string } | null>(null);
+  const [pasteError, setPasteError] = useState('');
+  const [readingClipboard, setReadingClipboard] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const pdfInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
 
-  async function handleDoi() {
-    if (!doiText.trim() || submitting) return;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const analysis = useMemo(() => analyzePaste(doiText), [doiText]);
+
+  const pastedBib = useMemo(() => {
+    if (analysis.kind !== 'bibliography') return null;
+    try {
+      const items = parseImportText(analysis.filename, doiText);
+      return { items, error: items.length ? '' : 'Nenhuma referência reconhecida no texto colado.' };
+    } catch (e) {
+      return { items: [] as Item[], error: e instanceof Error ? e.message : 'Falha ao interpretar o texto colado.' };
+    }
+  }, [analysis, doiText]);
+
+  async function pasteFromClipboard() {
+    setPasteError('');
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('sem clipboard');
+      setReadingClipboard(true);
+      const text = await navigator.clipboard.readText();
+      setReadingClipboard(false);
+      if (!text.trim()) {
+        setPasteError('A área de transferência está vazia.');
+        return;
+      }
+      setDoiText(text);
+    } catch {
+      setReadingClipboard(false);
+      setPasteError('O navegador não liberou a leitura da área de transferência. Use Ctrl/⌘+V no campo acima.');
+    }
+  }
+
+  async function handlePasteAction() {
+    if (submitting || analysis.kind === 'empty' || analysis.kind === 'unknown') return;
+    setPasteError('');
+    if (analysis.kind === 'bibliography') {
+      if (!pastedBib || !pastedBib.items.length || pastedBib.error) {
+        setPasteError(pastedBib?.error || 'Nenhuma referência reconhecida no texto colado.');
+        return;
+      }
+      setSubmitting(true);
+      await onImportItems(pastedBib.items);
+      setSubmitting(false);
+      onClose();
+      return;
+    }
+    if (analysis.kind === 'pmids') {
+      setSubmitting(true);
+      const { dois, missing } = await doisFromPmids(analysis.pmids, settings.mailto);
+      if (dois.length) {
+        await onAddDois(dois.join('\n'));
+        setSubmitting(false);
+        onClose();
+      } else {
+        setSubmitting(false);
+        setPasteError(`Não encontrei DOI no Europe PMC para ${missing.length} PMID(s).`);
+      }
+      return;
+    }
+    // DOIs e URLs doi.org
     setSubmitting(true);
-    await onAddDois(doiText);
+    await onAddDois(analysis.dois.join('\n'));
     setSubmitting(false);
     onClose();
   }
@@ -110,7 +177,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="modal-head">
           <div>
             <h2>Adicionar à biblioteca</h2>
-            <p className="modal-sub">DOI, título, PDF ou arquivo do Zotero.</p>
+            <p className="modal-sub">Cole DOI, URL, PMID, BibTeX, RIS ou CSL JSON — ou busque por título e envie PDFs.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
@@ -120,7 +187,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="tabs">
           {(
             [
-              ['doi', 'DOI'],
+              ['doi', 'Colar'],
               ['title', 'Título'],
               ['pdf', 'PDF'],
               ['import', 'Importar Zotero'],
@@ -134,21 +201,84 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
 
         {tab === 'doi' && (
           <div className="modal-body">
-            <label className="field-label" htmlFor="doi-input">DOI(s)</label>
+            <div className="paste-head">
+              <label className="field-label" htmlFor="doi-input">Colar DOI, URL, PMID, BibTeX, RIS ou CSL JSON</label>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => void pasteFromClipboard()}
+                disabled={submitting || readingClipboard}
+                title="Ler a área de transferência e detectar o tipo automaticamente"
+              >
+                <Icon name="paste" size={13} /> {readingClipboard ? 'Colando…' : 'Colar'}
+              </button>
+            </div>
             <textarea
               id="doi-input"
-              className="input textarea"
-              rows={5}
+              className="input textarea mono"
+              rows={6}
               autoFocus
-              placeholder={'10.1177/1094428114562629\n10.1016/j.jbusres.2021.04.070\nhttps://doi.org/10.1002/asi.20317'}
+              placeholder={'10.1177/1094428114562629\nhttps://doi.org/10.1016/j.jbusres.2021.04.070\nPMID: 28912345\n@article{chave, title={...}}\nTY  - JOUR …'}
               value={doiText}
-              onChange={(e) => setDoiText(e.target.value)}
+              onChange={(e) => {
+                setDoiText(e.target.value);
+                setPasteError('');
+              }}
             />
-            <p className="hint">Um por linha. Aceita URL doi.org. Metadados via Crossref, Europe PMC e OpenAlex.</p>
+            {analysis.kind === 'dois' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> {analysis.dois.length} DOI(s) reconhecido(s) no texto colado.
+              </div>
+            )}
+            {analysis.kind === 'pmids' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> {analysis.pmids.length} PMID(s) reconhecido(s) — o DOI é buscado no Europe PMC.
+              </div>
+            )}
+            {analysis.kind === 'bibliography' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} />{' '}
+                {analysis.format === 'bibtex' ? 'BibTeX' : analysis.format === 'ris' ? 'RIS' : 'CSL JSON'} reconhecido
+                {pastedBib && pastedBib.items.length ? ` · ${pastedBib.items.length} referência(s)` : ''}.
+              </div>
+            )}
+            {analysis.kind === 'unknown' && (
+              <p className="hint">Ainda não reconheci o texto como DOI, PMID ou referência. Continue digitando ou use outra aba.</p>
+            )}
+            {pastedBib && pastedBib.error && <div className="alert">{pastedBib.error}</div>}
+            {pastedBib && pastedBib.items.length > 0 && (
+              <ul className="mini-list">
+                {pastedBib.items.slice(0, 5).map((it) => (
+                  <li key={it.id}>
+                    <span>{it.title || '(sem título)'}</span>
+                    <em>{it.year || 's/ ano'}</em>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {pasteError && <div className="alert">{pasteError}</div>}
+            <p className="hint">Aceita vários DOIs (um por linha), URLs doi.org, PMIDs, BibTeX, RIS e CSL JSON. Metadados via Crossref, Europe PMC e OpenAlex.</p>
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
-              <button className="btn primary" onClick={handleDoi} disabled={!doiText.trim() || submitting}>
-                {submitting ? 'Adicionando…' : 'Adicionar'}
+              <button
+                className="btn primary"
+                onClick={() => void handlePasteAction()}
+                disabled={
+                  analysis.kind === 'empty' ||
+                  analysis.kind === 'unknown' ||
+                  submitting ||
+                  (analysis.kind === 'bibliography' && (!pastedBib || !pastedBib.items.length || Boolean(pastedBib.error)))
+                }
+              >
+                {submitting
+                  ? 'Processando…'
+                  : analysis.kind === 'bibliography'
+                    ? `Importar ${pastedBib?.items.length ?? 0} referência(s)`
+                    : analysis.kind === 'pmids'
+                      ? `Adicionar ${analysis.pmids.length} PMID(s)`
+                      : analysis.kind === 'dois' && analysis.dois.length > 1
+                        ? `Adicionar ${analysis.dois.length} DOIs`
+                        : 'Adicionar'}
               </button>
             </div>
           </div>

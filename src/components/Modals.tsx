@@ -11,7 +11,7 @@ interface DeleteModalProps {
   itemTitle: string;
   attachments: Attachment[];
   mode: 'demo' | 'github';
-  kind: 'item' | 'attachment';
+  kind: 'item' | 'attachment' | 'bulk';
   onCancel: () => void;
   onConfirm: (permanent: boolean) => Promise<void> | void;
 }
@@ -40,7 +40,9 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
               {mode === 'github'
                 ? kind === 'item'
                   ? 'Remove o item e os anexos do repositório.'
-                  : 'Remove o arquivo do repositório.'
+                  : kind === 'bulk'
+                    ? 'Remove os itens selecionados e os anexos do repositório.'
+                    : 'Remove o arquivo do repositório.'
                 : 'Modo local: mexe só neste navegador.'}
             </p>
           </div>
@@ -54,7 +56,9 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
             <p>
               {kind === 'item'
                 ? 'O item e todos os seus metadados saem da biblioteca (library.json).'
-                : 'O anexo e suas marcações saem deste item.'}
+                : kind === 'bulk'
+                  ? 'Os itens selecionados e todos os seus metadados saem da biblioteca (library.json).'
+                  : 'O anexo e suas marcações saem deste item.'}
             </p>
           </div>
 
@@ -84,7 +88,11 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
               {working
                 ? 'Excluindo…'
                 : mode === 'github' && repoFiles.length > 0
-                  ? kind === 'item' ? 'Excluir item e anexos' : 'Remover anexo'
+                  ? kind === 'item'
+                    ? 'Excluir item e anexos'
+                    : kind === 'bulk'
+                      ? 'Excluir itens e anexos'
+                      : 'Remover anexo'
                   : 'Excluir'}
             </button>
           </div>
@@ -96,18 +104,32 @@ export function DeleteModal({ title, itemTitle, attachments, mode, kind, onCance
 
 /* ---------------------------------- Exportar ---------------------------------- */
 
+type ExportScope = 'filtered' | 'all' | 'selected';
+
 interface ExportModalProps {
   format: ExportFormat;
   onFormat: (f: ExportFormat) => void;
-  scope: 'filtered' | 'all';
-  onScope: (s: 'filtered' | 'all') => void;
+  scope: ExportScope;
+  onScope: (s: ExportScope) => void;
   filteredCount: number;
   allCount: number;
+  selectedCount: number;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-export function ExportModal({ format, onFormat, scope, onScope, filteredCount, allCount, onCancel, onConfirm }: ExportModalProps) {
+export function ExportModal({
+  format,
+  onFormat,
+  scope,
+  onScope,
+  filteredCount,
+  allCount,
+  selectedCount,
+  onCancel,
+  onConfirm,
+}: ExportModalProps) {
+  const exportCount = scope === 'filtered' ? filteredCount : scope === 'selected' ? selectedCount : allCount;
   const formats: Array<[ExportFormat, string]> = [
     ['scopus-csv', 'Scopus / SpaceCite / LitSpace — com referências e citações'],
     ['litspace-json', 'LitSpace — biblioteca completa'],
@@ -127,19 +149,28 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
         </div>
         <div className="modal-body">
           <div className="field-label">Escopo</div>
-          <div className="radio-group two">
+          <div className="radio-group">
+            {selectedCount > 0 && (
+              <label className={'radio-card compact' + (scope === 'selected' ? ' selected' : '')}>
+                <input type="radio" name="export-scope" checked={scope === 'selected'} onChange={() => onScope('selected')} />
+                <div>
+                  <b>Selecionados ({selectedCount})</b>
+                  <small>Só os itens marcados nas caixas da lista.</small>
+                </div>
+              </label>
+            )}
             <label className={'radio-card compact' + (scope === 'filtered' ? ' selected' : '')}>
               <input type="radio" name="export-scope" checked={scope === 'filtered'} onChange={() => onScope('filtered')} />
               <div>
                 <b>Itens filtrados ({filteredCount})</b>
-                
+                <small>Resultado atual da busca e dos filtros.</small>
               </div>
             </label>
             <label className={'radio-card compact' + (scope === 'all' ? ' selected' : '')}>
               <input type="radio" name="export-scope" checked={scope === 'all'} onChange={() => onScope('all')} />
               <div>
                 <b>Toda a biblioteca ({allCount})</b>
-                
+                <small>Todos os itens salvos, sem filtro.</small>
               </div>
             </label>
           </div>
@@ -159,8 +190,9 @@ export function ExportModal({ format, onFormat, scope, onScope, filteredCount, a
 
           <div className="modal-actions">
             <button className="btn" onClick={onCancel}>Cancelar</button>
-            <button className="btn primary" onClick={onConfirm} disabled={(scope === 'filtered' ? filteredCount : allCount) === 0}>
-              <Icon name="download" size={15} /> {scope === 'filtered' ? `Baixar (${filteredCount})` : `Baixar tudo (${allCount})`}
+            <button className="btn primary" onClick={onConfirm} disabled={exportCount === 0}>
+              <Icon name="download" size={15} />{' '}
+              {scope === 'all' ? `Baixar tudo (${allCount})` : scope === 'selected' ? `Baixar selecionados (${selectedCount})` : `Baixar (${filteredCount})`}
             </button>
           </div>
         </div>

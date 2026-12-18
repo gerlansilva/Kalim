@@ -2,7 +2,61 @@ import type { Item } from '../types';
 import { parseBibTeX } from './bibtex';
 import { parseCslJson } from './csl';
 import { parseRIS } from './ris';
-import { normalizeDoi, normalizeTitle, nowIso, uid } from './util';
+import { extractDoisFromText, normalizeDoi, normalizeTitle, nowIso, uid } from './util';
+
+export type PasteAnalysis =
+  | { kind: 'empty' }
+  | { kind: 'bibliography'; format: 'bibtex' | 'ris' | 'csl-json'; filename: string }
+  | { kind: 'dois'; dois: string[] }
+  | { kind: 'pmids'; pmids: string[] }
+  | { kind: 'unknown' };
+
+/**
+ * Detecta o que foi colado: bibliografia (BibTeX/RIS/CSL JSON), DOI(s) ou PMID(s).
+ * Serve para o campo único "Colar" do modal de adicionar.
+ */
+export function analyzePaste(input: string): PasteAnalysis {
+  const text = String(input ?? '').trim();
+  if (!text) return { kind: 'empty' };
+  const head = text.slice(0, 300);
+  if (text.startsWith('@')) return { kind: 'bibliography', format: 'bibtex', filename: 'colar.bib' };
+  if (/^TY\s{1,2}-/m.test(head)) return { kind: 'bibliography', format: 'ris', filename: 'colar.ris' };
+  if (text.startsWith('[') || text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed) || (parsed && Array.isArray(parsed.items))) {
+        return { kind: 'bibliography', format: 'csl-json', filename: 'colar.json' };
+      }
+    } catch {
+      // não é JSON: segue para DOI/PMID
+    }
+  }
+
+  const dois: string[] = [];
+  const seenDoi = new Set<string>();
+  for (const raw of extractDoisFromText(text)) {
+    const norm = normalizeDoi(raw) || raw.toLowerCase();
+    if (!norm || seenDoi.has(norm)) continue;
+    seenDoi.add(norm);
+    dois.push(raw);
+  }
+  if (dois.length) return { kind: 'dois', dois };
+
+  const pmids: string[] = [];
+  const addPmid = (raw: string) => {
+    const n = String(raw || '').replace(/^0+/, '');
+    if (n && !pmids.includes(n)) pmids.push(n);
+  };
+  for (const m of text.matchAll(/PMID[:\s#]*(\d{5,9})/gi)) addPmid(m[1]);
+  for (const m of text.matchAll(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{5,9})/gi)) addPmid(m[1]);
+  const pieces = text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+  if (pieces.length && pieces.every((p) => /^\d{6,9}$/.test(p))) {
+    for (const p of pieces) addPmid(p);
+  }
+  if (pmids.length) return { kind: 'pmids', pmids };
+
+  return { kind: 'unknown' };
+}
 
 export function detectFormat(filename: string, text: string): 'bibtex' | 'ris' | 'csl-json' {
   const lower = filename.toLowerCase();

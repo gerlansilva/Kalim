@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Attachment, Item, ItemType, ReadingStatus } from '../types';
+import { abntCitation, bibtexForItem, citationKeyFor, copyText } from '../lib/citations';
 import {
   cleanText,
   countryName,
+  fixTitleCase,
   formatAuthorFull,
   formatBytes,
+  isShoutyTitle,
   itemTypeLabel,
   makeAuthor,
   nowIso,
@@ -88,6 +91,11 @@ interface ItemDetailProps {
   onOpenAddPdf: () => void;
   onBack?: () => void;
   folders?: string[];
+  onToast?: (kind: 'success' | 'error' | 'info', text: string) => void;
+  hasPrev?: boolean;
+  hasNext?: boolean;
+  onPrev?: () => void;
+  onNext?: () => void;
 }
 
 export function ItemDetail({
@@ -103,6 +111,11 @@ export function ItemDetail({
   onOpenAddPdf,
   onBack,
   folders = [],
+  onToast,
+  hasPrev = false,
+  hasNext = false,
+  onPrev,
+  onNext,
 }: ItemDetailProps) {
   const [draft, setDraft] = useState<Item | null>(item);
   const [authorsText, setAuthorsText] = useState('');
@@ -118,6 +131,7 @@ export function ItemDetail({
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const resetRef = useRef(resetToken);
+  const copyMenuRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     const externalReset = resetRef.current !== resetToken;
@@ -235,6 +249,35 @@ export function ItemDetail({
     patch({ collections: uniqueStrings([...(draft?.collections ?? []), clean]) });
   }
 
+  async function copyItem(kind: 'abnt' | 'bibtex' | 'key' | 'doi') {
+    const final = buildFinal();
+    let text = '';
+    let label = '';
+    if (kind === 'abnt') {
+      text = abntCitation(final);
+      label = 'Citação ABNT';
+    } else if (kind === 'bibtex') {
+      text = bibtexForItem(final);
+      label = 'BibTeX';
+    } else if (kind === 'key') {
+      text = citationKeyFor(final);
+      label = 'Chave de citação';
+    } else {
+      text = final.doi ? `https://doi.org/${final.doi}` : '';
+      label = 'DOI';
+    }
+    if (!text.trim()) {
+      copyMenuRef.current?.removeAttribute('open');
+      onToast?.('info', kind === 'doi' ? 'Este item ainda não tem DOI.' : 'Nada para copiar neste item.');
+      return;
+    }
+    const ok = await copyText(text);
+    copyMenuRef.current?.removeAttribute('open');
+    onToast?.(ok ? 'success' : 'error', ok ? `${label} copiado.` : `Não foi possível copiar ${label}.`);
+  }
+
+  const shouty = isShoutyTitle(draft.title);
+
   return (
     <aside className="detail" aria-label="Detalhe do item">
       <button type="button" className="d-back" onClick={onBack}>
@@ -279,6 +322,28 @@ export function ItemDetail({
                 </button>
               ))}
             </div>
+            <div className="d-nav" role="group" aria-label="Navegar entre itens">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onPrev}
+                disabled={!hasPrev}
+                title="Item anterior (Alt+←)"
+                aria-label="Item anterior"
+              >
+                <Icon name="chevronLeft" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onNext}
+                disabled={!hasNext}
+                title="Próximo item (Alt+→)"
+                aria-label="Próximo item"
+              >
+                <Icon name="chevronRight" size={15} />
+              </button>
+            </div>
           </div>
 
           <textarea
@@ -289,6 +354,21 @@ export function ItemDetail({
             onChange={(e) => patch({ title: e.target.value })}
             aria-label="Título"
           />
+          {shouty && (
+            <div className="d-fix-row">
+              <button
+                type="button"
+                className="d-fix"
+                onClick={() => {
+                  patch({ title: fixTitleCase(draft.title) });
+                  onToast?.('info', 'Título convertido para caixa de frase.');
+                }}
+                title="Converter caixa alta para caixa de frase, preservando siglas"
+              >
+                <Icon name="sparkles" size={12} /> Corrigir maiúsculas
+              </button>
+            </div>
+          )}
           <div className="d-byline">
             {draft.authors.length > 0 && <span>{draft.authors.slice(0, 6).map((a) => formatAuthorFull(a)).join('; ')}</span>}
             {draft.authors.length > 6 && <span> +{draft.authors.length - 6}</span>}
@@ -339,6 +419,29 @@ export function ItemDetail({
               )}
             </div>
           )}
+
+          <div className="d-copy-row">
+            <details className="more-menu copy-menu" ref={copyMenuRef}>
+              <summary className="btn sm" title="Copiar referência, BibTeX, chave ou DOI">
+                <Icon name="copy" size={13} /> Copiar citação <Icon name="chevron" size={11} />
+              </summary>
+              <div className="more-pop">
+                <button type="button" onClick={() => void copyItem('abnt')}>
+                  <Icon name="quote" size={13} /> Citação ABNT
+                </button>
+                <button type="button" onClick={() => void copyItem('bibtex')}>
+                  <span className="mp-tok">@</span> BibTeX
+                </button>
+                <button type="button" onClick={() => void copyItem('key')} title={citationKeyFor(draft)}>
+                  <span className="mp-tok">#</span> Chave: <em className="mp-val">{citationKeyFor(draft)}</em>
+                </button>
+                <button type="button" onClick={() => void copyItem('doi')} disabled={!draft.doi}>
+                  <span className="mp-tok">doi</span> {draft.doi ? 'Copiar DOI' : 'Sem DOI'}
+                </button>
+              </div>
+            </details>
+            <span className="d-copy-hint">ABNT, BibTeX, chave ou DOI</span>
+          </div>
         </header>
 
         {draft.abstract && (

@@ -64,7 +64,7 @@ function loadSettings(): Settings {
   return defaults;
 }
 
-type Filter = 'all' | 'toRead' | 'reading' | 'read' | 'pending' | 'pdf' | 'oa';
+type Filter = 'all' | 'toRead' | 'reading' | 'read' | 'important' | 'pending' | 'pdf' | 'oa';
 type SortKey = 'added' | 'year' | 'citations' | 'title';
 type CommitResult = 'ok' | 'skipped' | 'conflict' | 'error';
 
@@ -79,10 +79,12 @@ const FILTER_LABELS: Record<Filter, string> = {
   toRead: 'A ler',
   reading: 'Lendo',
   read: 'Lido',
+  important: 'Importantes',
   pending: 'Pendentes',
   pdf: 'Com PDF',
   oa: 'Acesso aberto',
 };
+const IMPORTANT_TAG = 'importante';
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -109,6 +111,7 @@ export default function App() {
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('scopus-csv');
   const [exportScope, setExportScope] = useState<'filtered' | 'all'>('filtered');
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'item' | 'attachment'; item: Item; attachment?: Attachment } | null>(null);
@@ -625,6 +628,31 @@ export default function App() {
     [commit, toast],
   );
 
+  const cycleReading = useCallback(
+    (item: Item) => {
+      const order = ['toRead', 'reading', 'read'] as const;
+      const cur = item.readingStatus ?? 'toRead';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      void commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) => (it.id === item.id ? { ...it, readingStatus: next, modified: nowIso() } : it)),
+      }));
+    },
+    [commit],
+  );
+
+  const toggleImportant = useCallback(
+    (item: Item) => {
+      const has = (item.tags ?? []).includes(IMPORTANT_TAG);
+      const tags = has ? (item.tags ?? []).filter((t) => t !== IMPORTANT_TAG) : [...(item.tags ?? []), IMPORTANT_TAG];
+      void commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) => (it.id === item.id ? { ...it, tags, modified: nowIso() } : it)),
+      }));
+    },
+    [commit],
+  );
+
   /* --------------------------------- leitor de PDF --------------------------------- */
 
   const openAttachment = useCallback((item: Item, attachment: Attachment) => {
@@ -724,6 +752,8 @@ export default function App() {
     const normQ = q ? normalizeTitle(query) : '';
     const list = library.items.filter((it) => {
       if (folder && !(it.collections ?? []).includes(folder)) return false;
+      if (tagFilter && !(it.tags ?? []).includes(tagFilter)) return false;
+      if (filter === 'important' && !(it.tags ?? []).includes(IMPORTANT_TAG)) return false;
       const rs = it.readingStatus ?? 'toRead';
       if (filter === 'toRead' && rs !== 'toRead') return false;
       if (filter === 'reading' && rs !== 'reading') return false;
@@ -769,7 +799,7 @@ export default function App() {
         sorted.sort((a, b) => (b.created || '').localeCompare(a.created || ''));
     }
     return sorted;
-  }, [library, query, filter, sort, folder]);
+  }, [library, query, filter, sort, folder, tagFilter]);
 
   const counts = useMemo(() => {
     const items = library.items;
@@ -778,6 +808,7 @@ export default function App() {
       toRead: items.filter((it) => (it.readingStatus ?? 'toRead') === 'toRead').length,
       reading: items.filter((it) => it.readingStatus === 'reading').length,
       read: items.filter((it) => it.readingStatus === 'read').length,
+      important: items.filter((it) => (it.tags ?? []).includes(IMPORTANT_TAG)).length,
       pending: items.filter((it) => !it.enrichedAt).length,
       pdf: items.filter((it) => it.attachments.length > 0).length,
       oa: items.filter((it) => it.openAccess?.isOa).length,
@@ -862,10 +893,11 @@ export default function App() {
     if (id === 'pdf') return <Icon name="file" size={15} />;
     if (id === 'oa') return <Icon name="external" size={15} />;
     if (id === 'pending') return <Icon name="sparkles" size={15} />;
+    if (id === 'important') return <Icon name="star" size={15} />;
     return <span className={'rstat ' + id} />;
   };
   const readingFilters: Filter[] = ['toRead', 'reading', 'read'];
-  const otherFilters: Filter[] = ['pdf', 'oa', 'pending'];
+  const otherFilters: Filter[] = ['important', 'pdf', 'oa', 'pending'];
 
   return (
     <div className="app">
@@ -1004,8 +1036,8 @@ export default function App() {
                   <button
                     key={tag}
                     type="button"
-                    className={'tag-row' + (query === tag ? ' on' : '')}
-                    onClick={() => setQuery(query === tag ? '' : tag)}
+                    className={'tag-row' + (tagFilter === tag ? ' on' : '')}
+                    onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                     title={`Filtrar por “${tag}”`}
                   >
                     <span><i className={'tag-dot tag-c' + tagColorIndex(tag)} /> #{tag}</span>
@@ -1035,8 +1067,8 @@ export default function App() {
         <section className="center">
           <div className="center-head">
             <div className="view-title">
-              <b>{folder ?? FILTER_LABELS[filter]}</b>
-              <span>{filteredItems.length}{folder ? ` · ${FILTER_LABELS[filter]}` : ''}</span>
+              <b>{tagFilter ? `#${tagFilter}` : folder ?? FILTER_LABELS[filter]}</b>
+              <span>{filteredItems.length}{tagFilter || folder ? ` · ${FILTER_LABELS[filter]}` : ''}</span>
             </div>
             <div className="head-actions">
               <button type="button" className="btn sm" onClick={openExport} disabled={!ready || library.items.length === 0} title="Exportar para LitSpace, SpaceCite ou Zotero">
@@ -1068,6 +1100,11 @@ export default function App() {
 
           <div className="center-sub">
             <div className="active-filters">
+              {tagFilter && (
+                <button type="button" className="fchip" onClick={() => setTagFilter(null)}>
+                  #{tagFilter} <Icon name="x" size={11} />
+                </button>
+              )}
               {folder && (
                 <button type="button" className="fchip" onClick={() => setFolder(null)}>
                   Pasta: {folder} <Icon name="x" size={11} />
@@ -1083,8 +1120,8 @@ export default function App() {
                   {FILTER_LABELS[filter]} <Icon name="x" size={11} />
                 </button>
               )}
-              {(query || filter !== 'all' || folder) && (
-                <button type="button" className="link-btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); }}>Limpar</button>
+              {(query || filter !== 'all' || folder || tagFilter) && (
+                <button type="button" className="link-btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); setTagFilter(null); }}>Limpar</button>
               )}
             </div>
             <select
@@ -1097,6 +1134,7 @@ export default function App() {
               <option value="toRead">A ler</option>
               <option value="reading">Lendo</option>
               <option value="read">Lido</option>
+              <option value="important">Importantes</option>
               <option value="pdf">Com PDF</option>
               <option value="oa">Acesso aberto</option>
               <option value="pending">Pendentes</option>
@@ -1125,17 +1163,22 @@ export default function App() {
                 ) : (
                   <>
                     <h3>Nenhum resultado{query ? ` para “${query}”` : ''}</h3>
-                    <button type="button" className="btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); }}>Limpar busca e filtros</button>
+                    <button type="button" className="btn" onClick={() => { setQuery(''); setFilter('all'); setFolder(null); setTagFilter(null); }}>Limpar busca e filtros</button>
                   </>
                 )}
               </div>
             )}
             {filteredItems.map((it) => {
               const selected = it.id === selectedId;
-              const meta = [formatAuthorsShort(it.authors, 3), it.year ? String(it.year) : '', it.source || ''].filter(Boolean).join(' · ');
               const rs = it.readingStatus ?? 'toRead';
               const hasNotes = Boolean(it.notes?.trim()) || Object.values(it.review ?? {}).some((v) => Boolean(v && String(v).trim()));
               const annCount = it.annotations?.length ?? 0;
+              const important = (it.tags ?? []).includes(IMPORTANT_TAG);
+              const firstAuthor = it.authors[0] ? it.authors[0].family || it.authors[0].name : '';
+              const pick = (text: string) => (e: React.MouseEvent) => {
+                e.stopPropagation();
+                setQuery(text);
+              };
               return (
                 <div
                   key={it.id}
@@ -1145,28 +1188,77 @@ export default function App() {
                   className={'item-row' + (selected ? ' selected' : '')}
                   onClick={() => setSelectedId(it.id)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setSelectedId(it.id);
                     }
                   }}
                 >
-                  <span className={'rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} />
+                  <button
+                    type="button"
+                    className={'rstat btn-rstat ' + rs}
+                    title={(rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler') + ' · clique para alterar'}
+                    aria-label={'Status: ' + (rs === 'read' ? 'lido' : rs === 'reading' ? 'lendo' : 'a ler') + '. Clique para alterar.'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      cycleReading(it);
+                    }}
+                  />
                   <div className="item-main">
                     <div className="item-title">{it.title || <span className="missing">Sem título</span>}</div>
-                    <div className="item-meta">{meta || 'Sem metadados'}</div>
+                    <div className="item-meta">
+                      {it.authors.length > 0 ? (
+                        <button type="button" className="meta-btn" onClick={pick(firstAuthor)} title={`Filtrar por ${firstAuthor}`}>
+                          {formatAuthorsShort(it.authors, 3)}
+                        </button>
+                      ) : null}
+                      {it.year ? (
+                        <span className="meta-sep"> · <button type="button" className="meta-btn" onClick={pick(String(it.year))} title={`Filtrar por ${it.year}`}>{it.year}</button></span>
+                      ) : null}
+                      {it.source ? (
+                        <span className="meta-sep"> · <button type="button" className="meta-btn source" onClick={pick(it.source)} title={`Filtrar por ${it.source}`}>{it.source}</button></span>
+                      ) : null}
+                      {!it.authors.length && !it.year && !it.source ? <span>Sem metadados</span> : null}
+                    </div>
                     {(it.tags.length > 0 || (it.collections?.length ?? 0) > 0) && (
                       <div className="row-labels">
                         {(it.collections ?? []).slice(0, 2).map((c) => (
-                          <span className="label-pill folder" key={'f-' + c}><Icon name="folder" size={10} /> {c}</span>
+                          <button
+                            type="button"
+                            className="label-pill folder"
+                            key={'f-' + c}
+                            onClick={(e) => { e.stopPropagation(); setFolder(folder === c ? null : c); }}
+                            title={`Filtrar pela pasta ${c}`}
+                          >
+                            <Icon name="folder" size={10} /> {c}
+                          </button>
                         ))}
-                        {it.tags.slice(0, 3).map((t) => (
-                          <span className={'label-pill tag-c' + tagColorIndex(t)} key={'t-' + t}>{t}</span>
+                        {it.tags.slice(0, 4).map((t) => (
+                          <button
+                            type="button"
+                            className={'label-pill tag-c' + tagColorIndex(t) + (t === IMPORTANT_TAG ? ' important' : '')}
+                            key={'t-' + t}
+                            onClick={(e) => { e.stopPropagation(); setTagFilter(tagFilter === t ? null : t); }}
+                            title={`Filtrar por #${t}`}
+                          >
+                            {t === IMPORTANT_TAG && <Icon name="star" size={9} />}{t}
+                          </button>
                         ))}
                       </div>
                     )}
                   </div>
                   <div className="item-ind">
+                    <button
+                      type="button"
+                      className={'star-btn' + (important ? ' on' : '')}
+                      onClick={(e) => { e.stopPropagation(); toggleImportant(it); }}
+                      title={important ? 'Remover de Importantes' : 'Marcar como importante'}
+                      aria-label={important ? 'Remover de Importantes' : 'Marcar como importante'}
+                      aria-pressed={important}
+                    >
+                      <Icon name="star" size={14} />
+                    </button>
                     {!it.enrichedAt && <i className="dot ochre" title="Sem metadados enriquecidos" />}
                     {(hasNotes || annCount > 0) && (
                       <span className="ind-note" title={annCount > 0 ? `${annCount} marcação(ões) no PDF` : 'Tem fichamento'}>

@@ -207,6 +207,12 @@ export function ItemDetail({
   const keywordsPlus = draft.keywordsPlus ?? [];
   const annotations = (draft.annotations ?? []).slice().sort((a, b) => a.page - b.page || a.created.localeCompare(b.created));
   const tags = textToKeywords(tagsText);
+  const isImportant = tags.includes('importante');
+  function toggleImportantDraft() {
+    const next = isImportant ? tags.filter((t) => t !== 'importante') : [...tags, 'importante'];
+    setTagsText(keywordsToText(next));
+    setDirty(true);
+  }
   const year = draft.year;
   const perYear =
     typeof draft.citedByCount === 'number' && year ? Math.round(draft.citedByCount / Math.max(1, new Date().getFullYear() - year)) : null;
@@ -249,6 +255,16 @@ export function ItemDetail({
             {!enriched && (
               <span className="d-pending" title="Sem metadados enriquecidos"><i className="dot ochre" /> Pendente</span>
             )}
+            <button
+              type="button"
+              className={'d-star star-btn' + (isImportant ? ' on' : '')}
+              onClick={toggleImportantDraft}
+              title={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+              aria-label={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+              aria-pressed={isImportant}
+            >
+              <Icon name="star" size={14} />
+            </button>
             <div className="read-seg" role="group" aria-label="Status de leitura">
               {READING_OPTIONS.map(([value, label]) => (
                 <button

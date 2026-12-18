@@ -1020,7 +1020,7 @@ em { font-style: italic; }
 }
 
 @media (max-width: 1080px) {
-  .workspace { grid-template-columns: 190px minmax(0, 1fr) 340px; }
+  .workspace { grid-template-columns: 212px minmax(0, 1fr) 334px; }
   .item-ind .ind-cit { display: none; }
 }
 
@@ -2774,7 +2774,7 @@ button, a, summary, .item-row, .side-item, .tag-row, .label-pill, .chip, .fchip,
   .workspace { grid-template-columns: 214px minmax(0, 1fr) 384px; }
 }
 @media (max-width: 1080px) {
-  .workspace { grid-template-columns: 194px minmax(0, 1fr) 346px; }
+  .workspace { grid-template-columns: 212px minmax(0, 1fr) 334px; }
 }
 @media (max-width: 900px) {
   .topbar { height: auto; min-height: 56px; padding: 8px 12px; gap: 8px; }
@@ -3700,7 +3700,7 @@ kbd {
 .view-tab.active em { background: var(--accent-soft); color: var(--accent-deep); }
 
 /* matriz embutida na aba Síntese (ocupa o lugar do detalhe) */
-.workspace.is-matrix { grid-template-columns: 232px minmax(0, 1fr); }
+.workspace.is-matrix { grid-template-columns: 236px minmax(0, 1fr); }
 .matrix-embed { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .matrix-head-inline { padding: 14px 16px 10px; }
 .matrix-head-inline h2 { font-family: var(--font-serif); font-size: 19px; font-weight: 600; margin: 0; color: var(--ink); }
@@ -3822,10 +3822,10 @@ kbd {
 .d-pane .meta-danger { margin-top: 2px; padding: 11px 12px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 3px; }
 
 @media (max-width: 1240px) {
-  .workspace.is-matrix { grid-template-columns: 210px minmax(0, 1fr); }
+  .workspace.is-matrix { grid-template-columns: 214px minmax(0, 1fr); }
 }
 @media (max-width: 1080px) {
-  .workspace.is-matrix { grid-template-columns: 190px minmax(0, 1fr); }
+  .workspace.is-matrix { grid-template-columns: 212px minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {

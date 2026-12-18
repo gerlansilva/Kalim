@@ -1464,7 +1464,7 @@ export default function App() {
                       <i className="dot green" /> GitHub conectado
                     </>
                   ) : (
-                    'Conta local · só neste navegador'
+                    'Só neste navegador'
                   )}
                 </em>
               </span>

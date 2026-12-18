@@ -1955,18 +1955,18 @@ em { font-style: italic; }
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  /* A camada inteira se funde com o papel (multiplicar): o texto do PDF aparece por baixo da cor.
+     O blend precisa estar aqui e não em cada marca, porque esta camada já é um grupo isolado. */
+  mix-blend-mode: multiply;
 }
 
 .pdf-hl {
   position: absolute;
   border-radius: 2px;
-  /* Como no Paperpile (MetaPDF): o preenchimento se funde com a página (darken)
-     em vez de cobrir o papel; o texto do pdf.js fica na camada acima. */
-  mix-blend-mode: darken;
 }
 
 .pdf-hl.active {
-  box-shadow: 0 0 0 1px rgba(23, 89, 159, 0.42);
+  filter: saturate(1.35) brightness(0.96);
 }
 
 .pdf-hl-yellow {

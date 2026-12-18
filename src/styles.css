@@ -3861,3 +3861,27 @@ select.d-type{border-radius:999px;border:0;background:#f3f4f6;padding:5px 12px;f
 .btn.icon-only{padding:10px;border-radius:14px;flex:none}
 .connect-error{margin:0;color:var(--danger-dark);font-size:13px;text-align:center}
 .connect-adv{align-self:center;color:var(--muted)}
+
+.pdf-find{display:flex;gap:8px;padding:6px 16px 10px}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--ink);cursor:pointer}
+.pill:hover{background:#f5f6f8}
+
+/* ---- barra de abas no estilo do Zotero ---- */
+.topbar{background:#eceef1!important;border-bottom:1px solid #dfe2e7;padding:8px 14px 0;height:52px;align-items:flex-end;gap:14px}
+.topbar .brand{align-self:center;padding-bottom:6px}
+.view-tabs{align-self:flex-end;gap:2px}
+.view-tab{border:1px solid transparent;border-bottom:none;border-radius:11px 11px 0 0;height:36px;padding:0 14px;color:#525866;background:transparent}
+.view-tab:hover{background:rgba(255,255,255,.55);color:var(--ink)}
+.view-tab.active{background:#fff;color:var(--ink);border-color:#dfe2e7;border-bottom-color:#fff;margin-bottom:-1px}
+.view-tab.active svg{color:var(--accent)}
+.view-tab.doc{padding:0 6px 0 10px;gap:2px;max-width:220px}
+.view-tab .doc-open{display:inline-flex;align-items:center;gap:7px;background:none;border:none;color:inherit;font:inherit;cursor:pointer;min-width:0;padding:0}
+.view-tab .doc-open span{overflow:hidden;text-overflow:ellipsis}
+.view-tab .doc-x{display:flex;background:none;border:none;color:var(--muted);cursor:pointer;padding:3px;border-radius:6px}
+.view-tab .doc-x:hover{background:#e4e6ea;color:var(--ink)}
+.topbar .search-wrap{margin-left:auto;align-self:center;padding-bottom:6px;width:min(380px,38vw)}
+.topbar-right{align-self:center;padding-bottom:6px}
+.head-actions{display:flex;gap:2px}
+.doc-tabs{background:#eceef1!important;border-bottom:1px solid #dfe2e7!important;padding:8px 14px 0!important}
+.doc-tab{border-radius:11px 11px 0 0!important}
+.doc-tab.active{background:#fff!important}

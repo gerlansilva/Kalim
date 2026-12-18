@@ -666,7 +666,7 @@ export default function App() {
   );
 
   const addPdfs = useCallback(
-    async (files: File[]) => {
+    async (files: File[], forItemId?: string) => {
       await runBusy('Processando PDF(s)…', async () => {
         const { extractPdfInfo } = await import('./lib/pdf');
         let added = 0;
@@ -674,7 +674,8 @@ export default function App() {
         let failed = 0;
         let lastError = '';
         let toOpen: { itemId: string; attId: string } | null = null;
-        const targetItem = attachTo ? libraryRef.current.items.find((it) => it.id === attachTo) ?? null : null;
+        const target = forItemId ?? attachTo;
+        const targetItem = target ? libraryRef.current.items.find((it) => it.id === target) ?? null : null;
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const adapter = storageRef.current;
@@ -1267,6 +1268,29 @@ export default function App() {
     setModal('add');
   }, []);
 
+  const findPdfFor = useCallback(
+    async (item: Item) => {
+      toast('info', 'Procurando o PDF…');
+      const { findPdf } = await import('./lib/findpdf');
+      const r = await findPdf(item, settingsRef.current.mailto);
+      if (r.file) {
+        await addPdfs([r.file], item.id);
+        return;
+      }
+      if (r.page) {
+        window.open(r.page, '_blank', 'noopener');
+        toast('info', 'Não deu para baixar sozinho. Baixe o PDF na página aberta e solte aqui.');
+      } else {
+        toast('info', 'Não achei uma cópia aberta deste artigo.');
+      }
+      setSelectedId(item.id);
+      setAttachTo(item.id);
+      openAdd('pdf');
+    },
+    [toast, addPdfs, openAdd],
+  );
+
+
   const openExport = useCallback(
     (scope?: ExportScope) => {
       setExportScope(scope ?? (filteredItems.length === libraryRef.current.items.length ? 'all' : 'filtered'));
@@ -1434,11 +1458,19 @@ export default function App() {
         >
           <Icon name="columns" size={14} /> Fichamento
         </button>
-        {docs.length > 0 && !viewer && (
-          <button type="button" className="view-tab" title="PDFs abertos" aria-label="PDFs abertos" onClick={() => setActiveDoc(docKey(docs[docs.length - 1]))}>
-            <Icon name="file" size={14} /> {docs.length}
-          </button>
-        )}
+        {docs.map((d) => {
+          const it = library.items.find((x) => x.id === d.itemId);
+          if (!it) return null;
+          const lab = it.authors[0]?.family || it.authors[0]?.name || it.title;
+          return (
+            <div key={docKey(d)} className={'view-tab doc' + (docKey(d) === activeDoc ? ' active' : '')}>
+              <button type="button" className="doc-open" title={it.title} onClick={() => setActiveDoc(docKey(d))}>
+                <Icon name="file" size={14} /> <span>{lab}{it.year ? ' ' + it.year : ''}</span>
+              </button>
+              <button type="button" className="doc-x" title="Fechar" aria-label="Fechar" onClick={() => closeDocsWhere((x) => docKey(x) === docKey(d))}><Icon name="x" size={12} /></button>
+            </div>
+          );
+        })}
       </div>
 
 
@@ -1511,9 +1543,6 @@ export default function App() {
 
         <div className="topbar-right">
           {saving && <span className="saving-pill">Salvando…</span>}
-          <button type="button" className="btn primary" onClick={() => openAdd('doi')} disabled={!ready || !!busy}>
-            <Icon name="plus" size={15} /> Adicionar
-          </button>
         </div>
       </header>
 
@@ -1688,6 +1717,8 @@ export default function App() {
               <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
+              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
+              <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
                 className="icon-btn"
@@ -1831,6 +1862,7 @@ export default function App() {
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
           onOpenAttachment={openAttachment}
           onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(selectedId); }}
+          onFindPdf={(it) => void findPdfFor(it)}
           onToggleFilter={toggleFilter}
           onResolveMatch={resolveMatch}
           isFilterActive={isFilterActive}
@@ -2061,7 +2093,7 @@ export default function App() {
         return (
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu" onClick={(e) => e.stopPropagation()}>
             {pdf && <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); openAttachment(it, pdf); }}><Icon name="file" size={14} /> Abrir PDF</button>}
-            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); setSelectedId(it.id); openAdd('pdf'); setAttachTo(it.id); }}><Icon name="download" size={14} /> Buscar PDF</button>
+            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void findPdfFor(it); }}><Icon name="download" size={14} /> Buscar PDF</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void handleSingleEnrich(it); }}><Icon name="search" size={14} /> {it.enrichedAt ? 'Atualizar metadados' : 'Buscar metadados'}</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); toggleImportant(it); }}><Icon name="star" size={14} /> Importante</button>
             {folders.length > 0 && (

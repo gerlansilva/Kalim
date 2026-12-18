@@ -211,6 +211,7 @@ interface ItemDetailProps {
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
   onOpenAttachment: (item: Item, attachment: Attachment, page?: number, find?: string) => void;
   onOpenAddPdf: () => void;
+  onFindPdf?: (item: Item) => void;
   onToggleFilter?: (field: string, value: string) => void;
   onResolveMatch?: (item: Item, accept: boolean) => void;
   isFilterActive?: (field: string, value: string) => boolean;
@@ -234,6 +235,7 @@ export function ItemDetail({
   onRemoveAttachment,
   onOpenAttachment,
   onOpenAddPdf,
+  onFindPdf,
   onToggleFilter,
   isFilterActive,
   onResolveMatch,
@@ -816,6 +818,19 @@ export function ItemDetail({
             </section>
           </div>
           </details>
+        )}
+
+        {draft.attachments.length === 0 && (
+          <div className="pdf-find">
+            {onFindPdf && (
+              <button type="button" className="pill" onClick={() => onFindPdf(item)} title="Procurar uma cópia aberta do artigo">
+                <Icon name="search" size={13} /> Buscar PDF
+              </button>
+            )}
+            <button type="button" className="pill" onClick={onOpenAddPdf} title="Anexar um PDF do computador">
+              <Icon name="plus" size={13} /> Anexar
+            </button>
+          </div>
         )}
 
         {draft.attachments.length > 0 && (

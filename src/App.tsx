@@ -327,8 +327,10 @@ export default function App() {
 
   /* --------------------------------- commits --------------------------------- */
 
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSaveRef = useRef<Library | null>(null);
   const commit = useCallback(
-    async (updater: (lib: Library) => Library | null, opts: { force?: boolean } = {}): Promise<CommitResult> => {
+    async (updater: (lib: Library) => Library | null, opts: { force?: boolean; optimistic?: boolean } = {}): Promise<CommitResult> => {
       const adapter = storageRef.current;
       if (!adapter) return 'error';
       const base = libraryRef.current;
@@ -340,6 +342,28 @@ export default function App() {
         revision: (base.revision || 0) + 1,
         updatedAt: nowIso(),
       };
+      if (opts.optimistic) {
+        // Mostra na hora e grava em segundo plano; só a versão mais nova vai para o servidor.
+        libraryRef.current = stamped;
+        setLibrary(stamped);
+        pendingSaveRef.current = stamped;
+        setSaving(true);
+        saveChainRef.current = saveChainRef.current.then(async () => {
+          const next = pendingSaveRef.current;
+          if (!next) return;
+          pendingSaveRef.current = null;
+          try {
+            await adapter.save(next);
+          } catch (e) {
+            if (e instanceof ConflictError) setConflict({ next });
+            else toast('error', e instanceof Error ? e.message : 'Falha ao salvar a biblioteca.');
+          } finally {
+            if (!pendingSaveRef.current) setSaving(false);
+          }
+        });
+        return 'ok';
+      }
+      await saveChainRef.current;
       setSaving(true);
       try {
         await adapter.save(stamped, { force: opts.force });
@@ -1087,7 +1111,7 @@ export default function App() {
       void commit((lib) => ({
         ...lib,
         items: lib.items.map((it) => (it.id === item.id ? { ...it, readingStatus: next, modified: nowIso() } : it)),
-      }));
+      }), { optimistic: true });
     },
     [commit],
   );
@@ -1099,7 +1123,7 @@ export default function App() {
       void commit((lib) => ({
         ...lib,
         items: lib.items.map((it) => (it.id === item.id ? { ...it, tags, modified: nowIso() } : it)),
-      }));
+      }), { optimistic: true });
     },
     [commit],
   );
@@ -1307,7 +1331,7 @@ export default function App() {
               }
             : it,
         ),
-      }));
+      }), { optimistic: true });
       if (result === 'conflict') toast('info', 'Resolva o conflito para salvar as marcações.');
     },
     [commit, toast],

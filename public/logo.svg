@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- Kallim: o K é a lombada do catálogo (haste) com um braço grifado -->
-  <rect width="1024" height="1024" rx="230" fill="#17599f"/>
-  <rect x="292" y="212" width="96" height="600" rx="10" fill="#fff"/>
-  <polygon points="388,540 640,212 760,212 508,540" fill="#ffd54a"/>
-  <polygon points="440,470 760,812 636,812 388,540" fill="#fff"/>
+  <!-- Kalim: o K é um marcador de página (haste) com um braço de marca-texto -->
+  <rect width="1024" height="1024" rx="230" fill="#1F3A8A"/>
+  <g transform="translate(174 174) scale(10.5625)">
+    <path d="M11 6 H25 V59 L18 52 L11 59 Z" fill="#fff"/>
+    <path d="M26 33 L48 12" stroke="#F5C518" stroke-width="11" stroke-linecap="round" fill="none"/>
+    <path d="M26 33 L48 54" stroke="#fff" stroke-width="11" stroke-linecap="round" fill="none"/>
+  </g>
 </svg>

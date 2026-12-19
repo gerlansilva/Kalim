@@ -120,6 +120,8 @@ export default function App() {
   const cloudName = mode === 'drive' ? 'Google Drive' : 'GitHub';
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [netQuery, setNetQuery] = useState('');
+  const [libSearchOpen, setLibSearchOpen] = useState(false);
   const [facets, setFacets] = useState<FacetKey[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -137,6 +139,7 @@ export default function App() {
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const netSearchRef = useRef<HTMLInputElement>(null);
 
   const [ready, setReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -1102,6 +1105,7 @@ export default function App() {
 
   const openMatrix = useCallback(() => {
     setSelectedId(null);
+    setNetQuery('');
     setCenterTab('matrix');
     setSideOpen(false);
     setStateOpen(false);
@@ -1392,7 +1396,7 @@ export default function App() {
               />
             ) : (
               <>
-                <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
+                <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setNetQuery(''); setCenterTab('library'); setSideOpen(false); }}>
                   <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
                 </button>
                 <button type="button" className="ftree-edit" title="Renomear pasta" aria-label={`Renomear pasta ${name}`} onClick={() => setRenamingFolder(path)}><Icon name="edit" size={12} /></button>
@@ -1552,6 +1556,7 @@ export default function App() {
   );
 
   const insertSearchToken = useCallback((token: string) => {
+    setLibSearchOpen(true);
     setQuery((q) => {
       const trimmed = q.trim();
       if (!trimmed) return token;
@@ -1816,8 +1821,12 @@ export default function App() {
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        setCenterTab('library');
+        setLibSearchOpen(true);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
       } else if (e.key === 'a' || e.key === 'A') {
         if (ready && !busy) {
           e.preventDefault();
@@ -1890,6 +1899,7 @@ export default function App() {
     facets.length > 1 || (facets.length === 1 && (tagFilter || folder)) ? ` · ${facets.map((f) => FACET_LABELS[f]).join(' + ')}` : '';
   const mobileFacetValue = facets.length === 1 ? facets[0] : 'all';
   const bulkReadToggle: 'read' | 'toRead' = selectedItems.some((it) => (it.readingStatus ?? 'toRead') !== 'read') ? 'read' : 'toRead';
+  const internetMode = centerTab === 'library' && netQuery.trim().length > 0;
 
   return (
     <div
@@ -1935,72 +1945,28 @@ export default function App() {
       </div>
 
 
-        <div
-          className="search-wrap"
-          onFocus={() => setSearchOpen(true)}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false);
-          }}
-        >
+        <div className="search-wrap">
           <div className="global-search">
             <Icon name="search" size={15} />
             <input
-              ref={searchInputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar na biblioteca e na internet"
-              title='Buscar por título, autor, ano… use autor:, ano:, is:pdf, tag:, "frase" e -excluir'
-              aria-label="Buscar na biblioteca e na internet"
+              ref={netSearchRef}
+              value={netQuery}
+              onChange={(e) => {
+                setNetQuery(e.target.value);
+                if (e.target.value.trim() && centerTab !== 'library') setCenterTab('library');
+              }}
+              placeholder="Buscar na internet (título, autor, DOI…)"
+              title="Buscar artigos online: título, autor, tema ou DOI. Os resultados aparecem abaixo."
+              aria-label="Buscar na internet"
+              autoComplete="off"
+              spellCheck={false}
             />
-            {query ? (
-              <button className="search-clear" onClick={() => setQuery('')} aria-label="Limpar busca">
+            {netQuery && (
+              <button className="search-clear" onClick={() => { setNetQuery(''); netSearchRef.current?.focus(); }} aria-label="Limpar busca na internet">
                 <Icon name="x" size={14} />
               </button>
-            ) : (
-              <kbd className="search-kbd" title="Pressione / para buscar">/</kbd>
             )}
           </div>
-          {searchOpen && (
-            <div className="search-pop" role="dialog" aria-label="Sintaxe da busca">
-              <div className="sp-title">Buscar por campo <em>clique para inserir</em></div>
-              <div className="sp-grid">
-                {SEARCH_FIELDS.map((f) => (
-                  <button
-                    key={f.token}
-                    type="button"
-                    className="sp-item"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      insertSearchToken(f.token);
-                    }}
-                  >
-                    <code>{f.token}</code>
-                    <span>{f.label}</span>
-                    <em>{f.example}</em>
-                  </button>
-                ))}
-              </div>
-              <div className="sp-title">Atalhos <em>flags is:</em></div>
-              <div className="sp-chips">
-                {SEARCH_IS.map((f) => (
-                  <button
-                    key={f.token}
-                    type="button"
-                    className="fchip"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      insertSearchToken(f.token);
-                    }}
-                  >
-                    {f.token}
-                  </button>
-                ))}
-              </div>
-              <div className="sp-foot">
-                Use <code>"frase exata"</code> e <code>-termo</code> para excluir. Vários campos e filtros podem ser combinados.
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="topbar-right">
@@ -2037,6 +2003,7 @@ export default function App() {
                   className={'side-item' + (!hasAnyFilter && centerTab === 'library' ? ' active' : '')}
                   onClick={() => {
                     clearAllFilters();
+                    setNetQuery('');
                     setCenterTab('library');
                     setSideOpen(false);
                   }}
@@ -2054,6 +2021,7 @@ export default function App() {
                     aria-pressed={facets.includes(id)}
                     onClick={() => {
                       toggleFacet(id);
+                      setNetQuery('');
                       setCenterTab('library');
                       setSideOpen(false);
                     }}
@@ -2134,6 +2102,7 @@ export default function App() {
                       className={'tag-row tag-c' + tagColorIndex(tag) + (tagFilter === tag ? ' on' : '')}
                       onClick={() => {
                         setTagFilter(tagFilter === tag ? null : tag);
+                        setNetQuery('');
                         setCenterTab('library');
                         setSideOpen(false);
                       }}
@@ -2231,9 +2200,10 @@ export default function App() {
             <>
           <div className="center-head">
             <div className="view-title">
-              <b>{heading}</b>
-              <span>{filteredItems.length}{headingDetail}</span>
+              <b>{internetMode ? 'Na internet' : heading}</b>
+              <span>{internetMode ? 'OpenAlex · Crossref' : <>{filteredItems.length}{headingDetail}</>}</span>
             </div>
+            {!internetMode && (
             <div className="head-actions">
               <div className="sortbox head-sort">
                 <select
@@ -2259,6 +2229,25 @@ export default function App() {
                   <Icon name="chevron" size={12} style={{ transform: sortDir === 'asc' ? 'rotate(180deg)' : undefined }} />
                 </button>
               </div>
+              <button
+                type="button"
+                className={'icon-btn lib-search-toggle' + (libSearchOpen || query ? ' on' : '')}
+                onClick={() => {
+                  if (libSearchOpen || query) {
+                    setQuery('');
+                    setLibSearchOpen(false);
+                    setSearchOpen(false);
+                  } else {
+                    setLibSearchOpen(true);
+                    window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                  }
+                }}
+                title="Buscar na biblioteca (/)"
+                aria-label="Buscar na biblioteca"
+                aria-pressed={libSearchOpen || !!query}
+              >
+                <Icon name="search" size={16} />
+              </button>
               <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, link, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
               <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
@@ -2308,8 +2297,106 @@ export default function App() {
                 )}
               </div>
             </div>
+            )}
           </div>
 
+          {!internetMode && (libSearchOpen || query) && (
+            <div
+              className="lib-search-bar"
+              onFocus={() => setSearchOpen(true)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false);
+              }}
+            >
+              <div className="lib-search-box">
+                <Icon name="search" size={15} />
+                <input
+                  ref={searchInputRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Buscar na biblioteca…"
+                  title='Buscar por título, autor, ano… use autor:, ano:, is:pdf, tag:, "frase" e -excluir'
+                  aria-label="Buscar na biblioteca"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}
+                    aria-label="Limpar busca na biblioteca"
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                )}
+                <kbd className="search-kbd" title="Pressione / para buscar">/</kbd>
+              </div>
+              {searchOpen && (
+                <div className="search-pop" role="dialog" aria-label="Sintaxe da busca na biblioteca">
+                  <div className="sp-title">Buscar por campo <em>clique para inserir</em></div>
+                  <div className="sp-grid">
+                    {SEARCH_FIELDS.map((f) => (
+                      <button
+                        key={f.token}
+                        type="button"
+                        className="sp-item"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          insertSearchToken(f.token);
+                        }}
+                      >
+                        <code>{f.token}</code>
+                        <span>{f.label}</span>
+                        <em>{f.example}</em>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="sp-title">Atalhos <em>flags is:</em></div>
+                  <div className="sp-chips">
+                    {SEARCH_IS.map((f) => (
+                      <button
+                        key={f.token}
+                        type="button"
+                        className="fchip"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          insertSearchToken(f.token);
+                        }}
+                      >
+                        {f.token}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="sp-foot">
+                    Use <code>"frase exata"</code> e <code>-termo</code> para excluir. Vários campos e filtros podem ser combinados.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {internetMode ? (
+            <InternetResults
+              query={netQuery}
+              settings={settings}
+              items={library.items}
+              ready={ready}
+              busy={!!busy}
+              onAddSearchResult={addSearchResult}
+              onAddDois={addByDois}
+              onOpenItem={(item) => {
+                setNetQuery('');
+                setQuery('');
+                setFacets([]);
+                setFolder(null);
+                setTagFilter(null);
+                setSelectedId(item.id);
+                setSideOpen(false);
+              }}
+            />
+          ) : (
+          <>
           <div className="center-sub" hidden={!hasAnyFilter}>
             <div className="active-filters">
               {facets.map((f) => (
@@ -2325,11 +2412,6 @@ export default function App() {
               {folder && (
                 <button type="button" className="fchip" onClick={() => setFolder(null)}>
                   Pasta: {folder} <Icon name="x" size={11} />
-                </button>
-              )}
-              {query && (
-                <button type="button" className="fchip" onClick={() => setQuery('')}>
-                  “{query}” <Icon name="x" size={11} />
                 </button>
               )}
               {hasAnyFilter && (
@@ -2450,6 +2532,7 @@ export default function App() {
                                 e.stopPropagation();
                                 clearAllFilters();
                                 setTagFilter(t);
+                                setNetQuery('');
                                 setCenterTab('library');
                                 setSideOpen(false);
                               }}
@@ -2675,26 +2758,9 @@ export default function App() {
                 </Fragment>
               );
             })}
-            {ready && (
-              <InternetResults
-                query={query}
-                settings={settings}
-                items={library.items}
-                ready={ready}
-                busy={!!busy}
-                onAddSearchResult={addSearchResult}
-                onAddDois={addByDois}
-                onOpenItem={(item) => {
-                  setQuery('');
-                  setFacets([]);
-                  setFolder(null);
-                  setTagFilter(null);
-                  setSelectedId(item.id);
-                  setSideOpen(false);
-                }}
-              />
-            )}
           </div>
+          </>
+          )}
             </>
           )}
           {centerTab === 'matrix' && (

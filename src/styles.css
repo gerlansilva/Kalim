@@ -5938,7 +5938,7 @@ body { background: #f3f6f9; color: var(--cite-text); }
 }
 
 /* ===== Busca na internet dentro da Biblioteca (fusão do Início com a Biblioteca) ===== */
-.lib-net { padding: 14px 12px 28px 12px; border-top: 1px solid #edf1f6; background: #fbfcfe; }
+.lib-net { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px 28px 12px; border-top: 1px solid #edf1f6; background: #fff; }
 .lib-net-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 4px 8px; }
 .lib-net-head h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 700; color: #344054; }
 .lib-net-head h2 svg { color: var(--cite-blue); }
@@ -5960,7 +5960,8 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .lib-net-meta > span + span::before { content: '·'; margin: 0 5px; color: #a8b3c2; }
 .lib-net-source { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: #12795c; }
 .lib-net-type { font-style: italic; color: #8a97a8; }
-.lib-net-meta .lib-net-oa { color: #12795c; font-weight: 600; }
+.lib-net-meta .lib-net-oa { margin-left: 6px; color: #12795c; font-weight: 600; }
+.lib-net-meta .lib-net-oa::before { content: none; }
 .lib-net-btn {
   flex: none;
   display: inline-flex;
@@ -5999,4 +6000,48 @@ body { background: #f3f6f9; color: var(--cite-text); }
   .lib-net-doi .btn { width: 100%; }
   .lib-net-state { flex-wrap: wrap; }
   .lib-net-state .btn { margin-left: 0; }
+}
+
+
+/* ===== Busca na biblioteca (segunda lupa, na barra de ações) ===== */
+.head-actions > .icon-btn.on { background: var(--accent-soft); color: var(--accent-deep); }
+.lib-search-bar { flex: none; position: relative; padding: 0 16px 8px; }
+.lib-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px 0 10px;
+  border: 1px solid #dfe5ee;
+  border-radius: 10px;
+  background: #fff;
+  color: #6b7a90;
+}
+.lib-search-box:focus-within { border-color: #9db8e8; box-shadow: 0 0 0 3px rgba(0, 82, 204, 0.08); }
+.lib-search-box > svg { flex: none; }
+.lib-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+.lib-search-box input::placeholder { color: var(--muted-2); }
+.lib-search-bar .search-pop { left: 16px; right: 16px; }
+.lib-search-box .search-kbd {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-warm);
+  color: var(--muted-2);
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (max-width: 760px) {
+  .lib-search-bar { padding: 0 12px 8px; }
+  .lib-search-bar .search-pop { left: 12px; right: 12px; }
 }

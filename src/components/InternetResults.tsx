@@ -86,11 +86,11 @@ export function InternetResults({
   );
 
   if (!raw) return null;
-  if (!doi && term.length < 2) return null;
+  const shortTerm = !doi && term.length < 2;
 
   const fresh = settledTerm === term;
-  const loading = !doi && !fresh;
-  const list = !doi && fresh && status === 'done' ? results : null;
+  const loading = !doi && !shortTerm && !fresh;
+  const list = !doi && !shortTerm && fresh && status === 'done' ? results : null;
 
   async function addDoi() {
     if (!doi || addingDoi) return;
@@ -139,12 +139,18 @@ export function InternetResults({
         <>
           <header className="lib-net-head">
             <h2>
-              <Icon name="globe" size={15} /> Na internet
+              <Icon name="globe" size={15} /> Resultados online
               {list && <em>{list.length}</em>}
               {loading && <em>…</em>}
             </h2>
-            {list && list.length > 0 && <span className="lib-net-note">OpenAlex · Crossref</span>}
           </header>
+
+          {shortTerm && (
+            <div className="lib-net-state">
+              <Icon name="search" size={16} />
+              <span>Digite pelo menos 2 letras (título, autor ou tema) ou cole um DOI para buscar na internet.</span>
+            </div>
+          )}
 
           {loading && (
             <div className="lib-net-state" aria-live="polite">
@@ -153,7 +159,7 @@ export function InternetResults({
             </div>
           )}
 
-          {!loading && status === 'error' && (
+          {!shortTerm && !loading && status === 'error' && (
             <div className="lib-net-state error" role="alert">
               <Icon name="alert" size={16} />
               <span>Não foi possível pesquisar na internet. {error}</span>

@@ -1934,38 +1934,6 @@ export default function App() {
           <b className="brand-name">Kalim</b>
         </div>
 
-        <div className="quick-add" role="group" aria-label="Adicionar de outras formas">
-          <button
-            type="button"
-            className="qa-btn"
-            aria-label="Enviar PDFs"
-            data-tip="Enviar PDFs"
-            onClick={() => openAdd('pdf')}
-            disabled={!ready || !!busy}
-          >
-            <Icon name="upload" size={16} />
-          </button>
-          <button
-            type="button"
-            className="qa-btn"
-            aria-label="Importar arquivo RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
-            data-tip="Importar RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
-            onClick={() => openAdd('import')}
-            disabled={!ready || !!busy}
-          >
-            <Icon name="doclist" size={16} />
-          </button>
-          <button
-            type="button"
-            className="qa-btn"
-            aria-label="Colar DOI ou link do artigo"
-            data-tip="Colar DOI ou link do artigo"
-            onClick={() => openAdd('doi')}
-            disabled={!ready || !!busy}
-          >
-            <Icon name="link" size={16} />
-          </button>
-        </div>
 
       <div className="view-tabs" role="tablist" aria-label="Visões">
         {docs.map((d) => {
@@ -2006,6 +1974,39 @@ export default function App() {
               </button>
             )}
           </div>
+        </div>
+
+        <div className="quick-add" role="group" aria-label="Adicionar de outras formas">
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Enviar PDFs"
+            data-tip="Enviar PDFs"
+            onClick={() => openAdd('pdf')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="upload" size={16} />
+          </button>
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Importar arquivo RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
+            data-tip="Importar RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
+            onClick={() => openAdd('import')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="doclist" size={16} />
+          </button>
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Colar DOI ou link do artigo"
+            data-tip="Colar DOI ou link do artigo"
+            onClick={() => openAdd('doi')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="link" size={16} />
+          </button>
         </div>
 
         <div className="topbar-right">
@@ -2270,7 +2271,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                className={'icon-btn lib-search-toggle' + (libSearchOpen || query ? ' on' : '')}
+                className={'qa-btn lib-search-toggle' + (libSearchOpen || query ? ' on' : '')}
                 onClick={() => {
                   if (libSearchOpen || query) {
                     setQuery('');
@@ -2281,30 +2282,29 @@ export default function App() {
                     window.setTimeout(() => searchInputRef.current?.focus(), 0);
                   }
                 }}
-                title="Buscar na biblioteca (/)"
-                aria-label="Buscar na biblioteca"
+                data-tip="Buscar na biblioteca (/)"
+                aria-label="Buscar na biblioteca (/)"
                 aria-pressed={libSearchOpen || !!query}
               >
                 <Icon name="search" size={16} />
               </button>
-              <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
-                className="icon-btn"
+                className="qa-btn"
                 onClick={() => openExport()}
                 disabled={!ready || library.items.length === 0}
-                title="Exportar para o LitSpace (E)"
-                aria-label="Exportar"
+                data-tip="Exportar para o LitSpace (E)"
+                aria-label="Exportar para o LitSpace (E)"
               >
                 <Icon name="download" size={16} />
               </button>
               <div className="filters-wrap">
                 <button
                   type="button"
-                  className={'icon-btn' + (facets.length ? ' on' : '')}
+                  className={'qa-btn' + (facets.length ? ' on' : '')}
                   onClick={() => setFiltersOpen((v) => !v)}
                   disabled={!ready}
-                  title="Filtrar por características (F)"
+                  data-tip="Filtrar por características (F)"
                   aria-label="Filtros"
                   aria-haspopup="dialog"
                   aria-expanded={filtersOpen}

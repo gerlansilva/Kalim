@@ -6004,7 +6004,9 @@ body { background: #f3f6f9; color: var(--cite-text); }
 
 
 /* ===== Busca na biblioteca (segunda lupa, na barra de ações) ===== */
-.head-actions > .icon-btn.on { background: var(--accent-soft); color: var(--accent-deep); }
+.head-actions > .qa-btn.on, .filters-wrap .qa-btn.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-deep); }
+.head-actions .qa-btn::after { left: auto; right: 0; }
+.filters-wrap .qa-btn { position: relative; }
 .lib-search-bar { flex: none; position: relative; padding: 0 16px 8px; }
 .lib-search-box {
   display: flex;
@@ -6048,7 +6050,7 @@ body { background: #f3f6f9; color: var(--cite-text); }
 
 
 /* ===== Atalhos de adição por ícone na barra superior ===== */
-.quick-add { display: flex; align-items: center; gap: 4px; flex: none; }
+.quick-add { display: flex; align-items: center; gap: 4px; flex: none; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--cite-line); }
 .qa-btn {
   position: relative;
   display: inline-flex;
@@ -6094,18 +6096,13 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .qa-btn:hover::after, .qa-btn:focus-visible::after { opacity: 1; visibility: visible; transform: translateY(0); }
 
 @media (max-width: 900px) {
-  .quick-add { gap: 3px; }
+  .quick-add { gap: 3px; margin-left: auto; padding-left: 0; border-left: 0; }
   .qa-btn { width: 31px; height: 31px; border-radius: 8px; }
-  .topbar .add-btn { padding: 0 11px; gap: 6px; }
 }
 @media (hover: none) {
   .qa-btn::after { display: none; }
 }
 
-@media (max-width: 480px) {
-  .topbar .brand-name { display: none; }
-  .topbar .brand { min-width: 0; }
-}
 
 /* ===== Mais resultados na busca online ===== */
 .lib-net-more { display: flex; justify-content: center; padding: 14px 6px 4px; font-size: 11.5px; color: #8a97a8; }
@@ -6138,3 +6135,19 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .fx-folder-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; max-width: 560px; }
 .fx-folder-list .btn { display: inline-flex; align-items: center; gap: 5px; }
 .fx-folder-list .btn em { font-style: normal; font-size: 11px; color: #8a97a8; margin-left: 2px; }
+
+/* Abas do modal de adicionar: grade limpa no celular */
+@media (max-width: 560px) {
+  .modal .add-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    width: auto;
+    max-width: none;
+    margin: 0 14px;
+    border-radius: 14px;
+    overflow: visible;
+  }
+  .add-tabs .tab { justify-content: center; padding: 8px 6px; font-size: 12.5px; }
+  .add-tabs .tab-manual { grid-column: 1 / -1; margin-left: 0; justify-content: center; }
+}

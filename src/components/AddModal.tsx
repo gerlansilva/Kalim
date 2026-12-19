@@ -363,14 +363,14 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="tabs add-tabs">
           {(
             [
-              ['doi', 'Colar'],
-              ['title', 'Buscar online'],
-              ['pdf', 'Enviar PDFs'],
-              ['import', 'Importar arquivo'],
-            ] as Array<[Tab, string]>
-          ).map(([id, label]) => (
+              ['doi', 'Colar', 'paste'],
+              ['title', 'Buscar online', 'search'],
+              ['pdf', 'Enviar PDFs', 'upload'],
+              ['import', 'Importar arquivo', 'doclist'],
+            ] as Array<[Tab, string, 'paste' | 'search' | 'upload' | 'doclist']>
+          ).map(([id, label, icon]) => (
             <button key={id} className={'tab' + (tab === id ? ' active' : '')} onClick={() => setTab(id)}>
-              {label}
+              <Icon name={icon} size={13} /> {label}
             </button>
           ))}
           <button type="button" className="tab tab-manual" onClick={onCreateManual} title="Criar referência em branco e preencher os metadados manualmente (N)">

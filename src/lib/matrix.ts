@@ -1,6 +1,7 @@
 import type { Annotation, AnnotationColor, Item, Library } from '../types';
 import { authorFamily } from './util';
 import { COLOR_ORDER, categoryNames, type CategoryNames } from './categories';
+import { isMarkupAnnotation } from './pdfannot';
 
 export interface MatrixExcerpt {
   annotationId: string;
@@ -57,6 +58,8 @@ export function buildMatrix(items: Item[], categories?: Library['categories']): 
     const cells: MatrixRow['cells'] = {};
     let n = 0;
     for (const a of anns) {
+      // Formas, textos livres, comentários e rabiscos não viram colunas/células do fichamento.
+      if (!isMarkupAnnotation(a)) continue;
       if (!COLOR_ORDER.includes(a.color)) continue;
       (cells[a.color] ??= []).push({
         annotationId: a.id,

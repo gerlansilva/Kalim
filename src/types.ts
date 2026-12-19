@@ -42,6 +42,10 @@ export interface OpenAccessInfo {
 
 export type AnnotationColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
 export type AnnotationStyle = 'highlight' | 'underline' | 'strikethrough';
+/** Tipo da anotação no PDF; ausente = 'markup' (marca-texto em um trecho de texto). */
+export type AnnotationKind = 'markup' | 'note' | 'text' | 'shape' | 'draw';
+export type ShapeKind = 'rect' | 'oval' | 'arrow';
+export type AnnotationFont = 'helvetica' | 'times' | 'courier';
 
 export interface AnnotationRect {
   /** Coordenadas normalizadas (0..1) em relação à largura/altura da página. */
@@ -49,6 +53,12 @@ export interface AnnotationRect {
   y: number;
   w: number;
   h: number;
+}
+
+export interface AnnotationPoint {
+  /** Coordenadas normalizadas (0..1) em relação à largura/altura da página. */
+  x: number;
+  y: number;
 }
 
 export interface Annotation {
@@ -65,6 +75,17 @@ export interface Annotation {
   rects: AnnotationRect[];
   created: string;
   modified?: string;
+  /** Tipo da anotação; ausente = 'markup' (compatível com bibliotecas antigas). */
+  kind?: AnnotationKind;
+  /** Forma geométrica quando kind = 'shape'. */
+  shape?: ShapeKind;
+  /** Traços livres (kind = 'draw') ou segmento da seta (kind = 'shape' + shape = 'arrow'). */
+  strokes?: AnnotationPoint[][];
+  /** Caixa de texto (kind = 'text'): tamanho em pt, fonte e estilos. */
+  fontSize?: number;
+  fontFamily?: AnnotationFont;
+  bold?: boolean;
+  italic?: boolean;
 }
 
 export type ReadingStatus = 'toRead' | 'reading' | 'read';

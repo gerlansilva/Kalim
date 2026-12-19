@@ -8,7 +8,7 @@ import { Icon } from './components/Icon';
 import { ItemDetail } from './components/ItemDetail';
 
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
-const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
+const PdfViewer = lazy(() => import('./components/PdfReader').then((m) => ({ default: m.PdfViewer })));
 import { MatrixView } from './components/MatrixView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix } from './lib/matrix';

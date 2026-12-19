@@ -35,7 +35,22 @@ type IconName =
   | 'chevronLeft'
   | 'chevronRight'
   | 'menu'
-  | 'quote';
+  | 'quote'
+  | 'cursor'
+  | 'comment'
+  | 'highlighter'
+  | 'underline'
+  | 'strikethrough'
+  | 'shapes'
+  | 'oval'
+  | 'arrow'
+  | 'draw'
+  | 'text'
+  | 'grid'
+  | 'more'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'panelLeft';
 
 const PATHS: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
@@ -73,6 +88,21 @@ const PATHS: Record<IconName, string> = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   edit: 'M4 20h4L19 9l-4-4L4 16v4Zm9.5-13.5 4 4',
   quote: 'M5 11h5v5H5v-5Zm0 0c0-3 1.6-5 4.5-6M14 11h5v5h-5v-5Zm0 0c0-3 1.6-5 4.5-6',
+  cursor: 'M5 3l14 8-6.2 1.6L10 19 5 3Z',
+  comment: 'M4 5h16v11H10l-5 4v-3.5H4V5Zm8 2.5v6m-3-3h6',
+  highlighter: 'M14.5 4.5l5 5L11 18l-4.5 1 1-4.5 7-10ZM5 21h14',
+  underline: 'M6 4v7a6 6 0 0 0 12 0V4M5 20h14',
+  strikethrough: 'M5 12h14M16 6.2A4.2 3.2 0 0 0 12 4c-2.3 0-4 1.2-4 3 0 1.6 1.5 2.4 4 3 2.5.6 4 1.3 4 3 0 1.8-1.8 3-4 3a4.3 3.3 0 0 1-4-2',
+  shapes: 'M5 5h14v14H5V5Z',
+  oval: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7Z',
+  arrow: 'M5 19 19 5M11 5h8v8',
+  draw: 'M3 20c3-.6 5.4-2.8 6.6-5.6L17 6l1.8 1.8L11 15.4C9 18 6 19.7 3 20Zm11-16 3.5-1 2.5 2.5-1 3.5',
+  text: 'M5 5h14M12 5v14M9 19h6',
+  grid: 'M4 4h6.5v6.5H4V4Zm9.5 0H20v6.5h-6.5V4ZM4 13.5h6.5V20H4v-6.5Zm9.5 0H20V20h-6.5v-6.5Z',
+  more: 'M6 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M16 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
+  zoomIn: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35M8 11h6M11 8v6',
+  zoomOut: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35M8 11h6',
+  panelLeft: 'M4 5h16v14H4V5Zm6 0v14M15 9l-3 3 3 3',
 };
 
 export function Icon({ name, size = 16, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {

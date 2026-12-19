@@ -133,6 +133,8 @@ export interface Item {
   topics: string[];
 
   citedByCount?: number | null;
+  /** Quando a contagem de citações foi conferida pela última vez (ISO). */
+  citedAt?: string;
   /** Referências citadas já formatadas (prontas para a coluna References). */
   references: string[];
   referencedWorks: string[];

@@ -1,4 +1,5 @@
 import { mergeParsed, registryMatches } from './lib/pdfparse';
+import { fetchCitationCounts } from './lib/citerefresh';
 import { readCachedLibrary, writeCachedLibrary, cacheKey } from './lib/libcache';
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Annotation, AnnotationColor, Attachment, FolderFichamento, Item, Library, Settings } from './types';
@@ -65,6 +66,7 @@ import {
 
 const SETTINGS_KEY = 'lsd_settings_v1';
 const AUTOCONNECT_KEY = 'lsd_autoconnect_v1';
+const CITE_REFRESH_KEY = 'kalim_cite_refresh_at';
 
 function loadSettings(): Settings {
   const defaults: Settings = {
@@ -360,6 +362,7 @@ export default function App() {
   }, [library, mode]);
 
   const cachedViewRef = useRef(false);
+  const citeBusyRef = useRef(false);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSaveRef = useRef<Library | null>(null);
   const commit = useCallback(
@@ -1164,6 +1167,72 @@ export default function App() {
     },
     [commit],
   );
+
+
+  /* --------------------------- atualização de citações --------------------------- */
+
+  const refreshCitations = useCallback(
+    async (opts: { silent?: boolean; ids?: Set<string> } = {}) => {
+      if (citeBusyRef.current || cachedViewRef.current) return;
+      const all = libraryRef.current.items.filter((it) => (!opts.ids || opts.ids.has(it.id)) && (it.doi || it.openAlexId));
+      if (!all.length) {
+        if (!opts.silent) toast('info', 'Nenhum item com DOI para atualizar.');
+        return;
+      }
+      citeBusyRef.current = true;
+      if (!opts.silent) setBusy(`Atualizando citações… 0/${all.length}`);
+      try {
+        const ups = await fetchCitationCounts(all, settingsRef.current.mailto, (d, t) => {
+          if (!opts.silent) setBusy(`Atualizando citações… ${Math.min(d, t)}/${t}`);
+        });
+        const stamp = nowIso();
+        const map = new Map(ups.map((u) => [u.id, u.count]));
+        const before = new Map(all.map((it) => [it.id, it.citedByCount ?? 0]));
+        let changed = 0;
+        let delta = 0;
+        for (const [id, n] of map) {
+          if ((before.get(id) ?? 0) !== n) {
+            changed += 1;
+            delta += n - (before.get(id) ?? 0);
+          }
+        }
+        if (map.size) {
+          await commit(
+            (lib) => ({
+              ...lib,
+              items: lib.items.map((it) => (map.has(it.id) ? { ...it, citedByCount: map.get(it.id)!, citedAt: stamp } : it)),
+            }),
+            { optimistic: true },
+          );
+        }
+        try { localStorage.setItem(CITE_REFRESH_KEY, String(Date.now())); } catch { /* ignora */ }
+        if (!opts.silent || changed) {
+          toast(
+            'success',
+            changed
+              ? `Citações atualizadas: ${changed} ${changed === 1 ? 'item mudou' : 'itens mudaram'} (${delta >= 0 ? '+' : ''}${delta} no total).`
+              : `Citações conferidas em ${map.size} ${map.size === 1 ? 'item' : 'itens'}; nada mudou.`,
+          );
+        }
+      } catch (e) {
+        if (!opts.silent) toast('error', e instanceof Error ? e.message : 'Não foi possível atualizar as citações.');
+      } finally {
+        citeBusyRef.current = false;
+        if (!opts.silent) setBusy(null);
+      }
+    },
+    [commit, toast],
+  );
+
+  // Uma vez por semana, ao abrir a biblioteca conectada, confere as citações em segundo plano.
+  useEffect(() => {
+    if (mode === 'demo' || connecting || cachedViewRef.current || !library.items.length) return;
+    let last = 0;
+    try { last = Number(localStorage.getItem(CITE_REFRESH_KEY) || 0); } catch { last = 0; }
+    if (Date.now() - last < 7 * 24 * 3600 * 1000) return;
+    const t = window.setTimeout(() => void refreshCitations({ silent: true }), 6000);
+    return () => window.clearTimeout(t);
+  }, [mode, connecting, library.items.length, refreshCitations]);
 
   /* --------------------------------- leitor de PDF --------------------------------- */
 
@@ -2407,6 +2476,9 @@ export default function App() {
                     )}
                     <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); void reloadFromGitHub(); }} disabled={!!busy || saving}>
                       <Icon name="refresh" size={13} /> Recarregar
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); void refreshCitations(); }} disabled={!!busy}>
+                      <Icon name="quote" size={13} /> Atualizar citações
                     </button>
                     {mode === 'github' && (
                       <button type="button" role="menuitem" onClick={() => { setStateOpen(false); setSideOpen(false); setModal('settings'); }}>

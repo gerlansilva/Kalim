@@ -171,9 +171,9 @@ function ChipEditor({
             />
           </span>
         ) : (
-          <span key={v} className={'meta-tag' + (colored ? ' tag-c' + tagColorIndex(v) : ' kw')}>
+          <span key={v} className={'meta-tag' + (colored ? ' tag-c' + tagColorIndex(v) : ' kw')} title={display ? display(v) : v}>
             {colored && <i className="tag-dot" />}
-            {display ? display(v) : v}
+            <span className="meta-tag-label">{display ? display(v) : v}</span>
             {onRename && (
               <button
                 type="button"
@@ -544,8 +544,8 @@ export function MetadataModal({
                       );
                     }
                     return (
-                      <span key={`${label}-${idx}`} className="meta-tag kw meta-author-chip">
-                        {label}
+                      <span key={`${label}-${idx}`} className="meta-tag kw meta-author-chip" title={label}>
+                        <span className="meta-tag-label">{label}</span>
                         <button
                           type="button"
                           className="meta-tag-edit"

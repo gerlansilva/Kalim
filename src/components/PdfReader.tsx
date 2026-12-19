@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { splitReferences } from '../lib/pdfparse';
 import { pdfjs } from '../lib/pdfjs';
 import { COLOR_ORDER, categoryNames, type CategoryNames } from '../lib/categories';
@@ -712,7 +712,7 @@ function PdfPageView({
   const [textEdit, setTextEdit] = useState<TextEditState | null>(null);
   const [noteEdit, setNoteEdit] = useState<NoteEditState | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     registerEl(pageNumber, wrapRef.current);
     return () => registerEl(pageNumber, null);
   }, [pageNumber, registerEl]);
@@ -1467,18 +1467,15 @@ export function PdfViewer({
     });
   }, []);
 
-  /* Ao abrir (ou pedir outra referência): vai para a página pedida. */
-  useEffect(() => {
+  /* Ao abrir (ou pedir outra referência): rola para a página pedida antes da primeira pintura,
+     para que só as páginas próximas do trecho sejam desenhadas (e não a página 1 antes). */
+  useLayoutEffect(() => {
     if (!doc || !stageEl) return;
     const target = initialPage && initialPage >= 1 ? clamp(Math.round(initialPage), 1, doc.numPages) : 1;
-    const t = window.setTimeout(() => {
-      setPageNum(target);
-      setPageInput(String(target));
-      scrollToPage(target);
-    }, 60);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, stageEl, initialPage, initialFind]);
+    setPageNum(target);
+    setPageInput(String(target));
+    scrollToPage(target);
+  }, [doc, stageEl, initialPage, initialFind, scrollToPage]);
 
   const zoomBy = useCallback(
     (dir: 1 | -1) => {

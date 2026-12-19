@@ -135,6 +135,137 @@ async function idbClear(): Promise<void> {
   }
 }
 
+/* --------------------- cache local dos PDFs do GitHub --------------------- */
+
+const PDF_CACHE_DB = 'litspace-drive-pdf-cache';
+const PDF_CACHE_STORE = 'pdfs';
+const PDF_CACHE_MAX_ENTRIES = 12;
+const PDF_CACHE_MAX_BYTES = 160 * 1024 * 1024;
+
+interface CachedPdf {
+  blob: Blob;
+  at: number;
+}
+
+function pdfCacheOpen(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB indisponível neste ambiente.'));
+      return;
+    }
+    const req = indexedDB.open(PDF_CACHE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(PDF_CACHE_STORE)) db.createObjectStore(PDF_CACHE_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Falha ao abrir o cache de PDFs.'));
+  });
+}
+
+async function pdfCacheGet(key: string): Promise<Blob | undefined> {
+  if (typeof indexedDB === 'undefined') return undefined;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await pdfCacheOpen();
+    return await new Promise<Blob | undefined>((resolve) => {
+      const tx = db!.transaction(PDF_CACHE_STORE, 'readonly');
+      const req = tx.objectStore(PDF_CACHE_STORE).get(key);
+      req.onsuccess = () => {
+        const value = req.result as CachedPdf | Blob | undefined;
+        if (value instanceof Blob) resolve(value);
+        else if (value && value.blob instanceof Blob) resolve(value.blob);
+        else resolve(undefined);
+      };
+      req.onerror = () => resolve(undefined);
+    });
+  } catch {
+    return undefined;
+  } finally {
+    db?.close();
+  }
+}
+
+async function pdfCacheTrim(db: IDBDatabase): Promise<void> {
+  const entries: Array<{ key: IDBValidKey; at: number; size: number }> = [];
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(PDF_CACHE_STORE, 'readonly');
+    const req = tx.objectStore(PDF_CACHE_STORE).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+      const value = cursor.value as CachedPdf | Blob | undefined;
+      const at = value && !(value instanceof Blob) && typeof value.at === 'number' ? value.at : 0;
+      const size = value instanceof Blob ? value.size : (value?.blob?.size ?? 0);
+      entries.push({ key: cursor.key, at, size });
+      cursor.continue();
+    };
+    req.onerror = () => resolve();
+  });
+  if (entries.length <= PDF_CACHE_MAX_ENTRIES && entries.reduce((n, e) => n + e.size, 0) <= PDF_CACHE_MAX_BYTES) return;
+  entries.sort((a, b) => a.at - b.at);
+  let count = entries.length;
+  let bytes = entries.reduce((n, e) => n + e.size, 0);
+  const remove: IDBValidKey[] = [];
+  for (const entry of entries) {
+    if (count <= PDF_CACHE_MAX_ENTRIES && bytes <= PDF_CACHE_MAX_BYTES) break;
+    // Mantém o mais recente (último da lista ordenada por horário).
+    if (entry === entries[entries.length - 1]) continue;
+    remove.push(entry.key);
+    count--;
+    bytes -= entry.size;
+  }
+  if (!remove.length) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(PDF_CACHE_STORE, 'readwrite');
+    const store = tx.objectStore(PDF_CACHE_STORE);
+    for (const key of remove) store.delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
+async function pdfCachePut(key: string, blob: Blob): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await pdfCacheOpen();
+    await new Promise<void>((resolve) => {
+      const tx = db!.transaction(PDF_CACHE_STORE, 'readwrite');
+      tx.objectStore(PDF_CACHE_STORE).put({ blob, at: Date.now() } satisfies CachedPdf, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    await pdfCacheTrim(db);
+  } catch {
+    // cache é opcional
+  } finally {
+    db?.close();
+  }
+}
+
+/** Apaga o cache local de PDFs baixados do GitHub. */
+export async function clearPdfCache(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await pdfCacheOpen();
+    await new Promise<void>((resolve) => {
+      const tx = db!.transaction(PDF_CACHE_STORE, 'readwrite');
+      tx.objectStore(PDF_CACHE_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignora
+  } finally {
+    db?.close();
+  }
+}
+
 export function emptyLibrary(): Library {
   return { version: 1, revision: 0, updatedAt: nowIso(), items: [] };
 }
@@ -435,6 +566,8 @@ export class GitHubStorage implements StorageAdapter {
   private libraryPath: string;
   private attachmentsDir: string;
   private repoHtmlUrl = '';
+  /** PDFs já baixados nesta sessão (por caminho + sha do blob). */
+  private pdfCache = new Map<string, Promise<Blob>>();
 
   private constructor(init: { token: string; owner: string; repo: string; branch: string; basePath: string }) {
     this.token = init.token;
@@ -674,15 +807,40 @@ export class GitHubStorage implements StorageAdapter {
 
   async getAttachmentBlob(attachment: Attachment): Promise<Blob> {
     if (!attachment.repoPath) throw new Error('Anexo sem caminho no repositório do GitHub.');
-    const res = await this.gh(
-      `${this.contentsUrl(attachment.repoPath)}?ref=${encodeURIComponent(this.branch)}`,
-      { headers: { Accept: 'application/vnd.github.raw' } },
-      { allow: [404] },
-    );
-    if (res.status === 404) {
-      throw new Error(`"${attachment.name}" não foi encontrado no repositório (pode ter sido removido em outro dispositivo).`);
+    const repoPath = attachment.repoPath;
+    const key = `${repoPath}|${attachment.fileId || ''}`;
+    const hit = this.pdfCache.get(key);
+    if (hit) {
+      // Refresh LRU: o mesmo PDF costuma ser reaberto em vários trechos.
+      this.pdfCache.delete(key);
+      this.pdfCache.set(key, hit);
+      return hit;
     }
-    return res.blob();
+    const pending = (async () => {
+      // O blob é imutável (fileId = sha do blob): pode ficar em cache entre recarregamentos.
+      const cached = await pdfCacheGet(key);
+      if (cached) return cached;
+      const res = await this.gh(
+        `${this.contentsUrl(repoPath)}?ref=${encodeURIComponent(this.branch)}`,
+        { headers: { Accept: 'application/vnd.github.raw' }, cache: 'default' },
+        { allow: [404] },
+      );
+      if (res.status === 404) {
+        throw new Error(`"${attachment.name}" não foi encontrado no repositório (pode ter sido removido em outro dispositivo).`);
+      }
+      const blob = await res.blob();
+      void pdfCachePut(key, blob);
+      return blob;
+    })().catch((e) => {
+      this.pdfCache.delete(key);
+      throw e;
+    });
+    this.pdfCache.set(key, pending);
+    if (this.pdfCache.size > 8) {
+      const oldest = this.pdfCache.keys().next().value;
+      if (oldest) this.pdfCache.delete(oldest);
+    }
+    return pending;
   }
 }
 

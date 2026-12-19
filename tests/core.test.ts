@@ -720,6 +720,11 @@ describe('GitHubStorage', () => {
 
       const blob = await storage.getAttachmentBlob(att);
       expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+      // Reabrir o mesmo PDF não baixa de novo do GitHub.
+      const callsAfterFirst = fetchMock.mock.calls.length;
+      const again = await storage.getAttachmentBlob(att);
+      expect(new Uint8Array(await again.arrayBuffer())).toEqual(bytes);
+      expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
 
       const lib = { ...storage.loadedLibrary, revision: 1, items: [baseItem({ id: 'a1', attachments: [att] })] };
       await storage.save(lib);

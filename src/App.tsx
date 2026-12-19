@@ -41,7 +41,8 @@ import {
   matchesQuery,
   type FacetKey,
 } from './lib/search';
-import { DemoStorage, DriveStorage, GitHubStorage, emptyLibrary, type StorageAdapter } from './lib/storage';
+import { DemoStorage, DriveStorage, GitHubStorage, clearPdfCache, emptyLibrary, type StorageAdapter } from './lib/storage';
+import workerUrl from './lib/pdfWorker';
 import { GITHUB_OAUTH_READY, GOOGLE_CLIENT_ID } from './config';
 import { finishGitHubLogin, startGitHubLogin } from './lib/ghoauth';
 import { googleProfile, googleSignOut, requestGoogleToken } from './lib/google';
@@ -115,6 +116,8 @@ export default function App() {
   const [library, setLibrary] = useState<Library>(emptyLibrary);
   const libraryRef = useRef(library);
   const storageRef = useRef<StorageAdapter | null>(null);
+  /** PDFs já baixados nesta sessão: reabrir um trecho não baixa de novo do GitHub. */
+  const blobCacheRef = useRef<Map<string, Promise<Blob>>>(new Map());
   const [mode, setMode] = useState<'demo' | 'github' | 'drive'>('demo');
   const [repoUrl, setRepoUrl] = useState('');
   const [driveEmail, setDriveEmail] = useState('');
@@ -539,6 +542,8 @@ export default function App() {
       googleSignOut();
       setDriveEmail('');
     }
+    blobCacheRef.current.clear();
+    if (storageRef.current?.mode === 'github') void clearPdfCache();
     const lib = await demo.load();
     storageRef.current = demo;
     setMode('demo');
@@ -1118,7 +1123,25 @@ export default function App() {
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
     const adapter = storageRef.current;
     if (!adapter) throw new Error('Armazenamento indisponível.');
-    return adapter.getAttachmentBlob(attachment);
+    const key = [adapter.mode, attachment.id, attachment.fileId || attachment.repoPath || '', attachment.size ?? ''].join('|');
+    const cache = blobCacheRef.current;
+    const hit = cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      cache.set(key, hit);
+      return hit;
+    }
+    const pending = adapter.getAttachmentBlob(attachment).catch((e) => {
+      cache.delete(key);
+      throw e;
+    });
+    cache.set(key, pending);
+    while (cache.size > 8) {
+      const oldest = cache.keys().next().value;
+      if (!oldest) break;
+      cache.delete(oldest);
+    }
+    return pending;
   }, []);
 
   const extractRefsFromPdf = useCallback(
@@ -1821,6 +1844,7 @@ export default function App() {
   }, [toast]);
 
   const resetDemo = useCallback(async () => {
+    blobCacheRef.current.clear();
     const demo = storageRef.current;
     if (demo instanceof DemoStorage) await demo.reset();
     const fresh = await new DemoStorage().load();
@@ -1834,6 +1858,38 @@ export default function App() {
     setModal(null);
     toast('info', 'Biblioteca de exemplo restaurada.');
   }, [setLibraryBoth, toast]);
+
+  /* Pré-carrega o leitor de PDF e o worker em segundo plano quando há PDFs na biblioteca. */
+  const hasPdfs = useMemo(() => library.items.some((it) => it.attachments.length > 0), [library]);
+  useEffect(() => {
+    if (!ready || !hasPdfs) return;
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const prefetch = () => {
+      if (cancelled) return;
+      void import('./components/PdfReader');
+      if (typeof document !== 'undefined' && !document.querySelector('link[data-kalim-prefetch="pdf-worker"]')) {
+        const link = document.createElement('link');
+        link.rel = 'prefetch';
+        link.href = workerUrl;
+        link.dataset.kalimPrefetch = 'pdf-worker';
+        document.head.appendChild(link);
+      }
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (typeof ric === 'function') {
+      idleId = ric(prefetch, { timeout: 3000 });
+    } else {
+      timerId = window.setTimeout(prefetch, 1500);
+    }
+    return () => {
+      cancelled = true;
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      if (idleId != null) cic?.(idleId);
+      if (timerId != null) window.clearTimeout(timerId);
+    };
+  }, [ready, hasPdfs]);
 
   /* ------------------------------ atalhos de teclado ------------------------------ */
 

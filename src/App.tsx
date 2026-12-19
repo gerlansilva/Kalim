@@ -1928,6 +1928,39 @@ export default function App() {
           <Icon name="plus" size={17} /> <span>Adicionar</span>
         </button>
 
+        <div className="quick-add" role="group" aria-label="Adicionar de outras formas">
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Enviar PDFs"
+            data-tip="Enviar PDFs"
+            onClick={() => openAdd('pdf')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="upload" size={16} />
+          </button>
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Importar arquivo RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
+            data-tip="Importar RIS/BibTeX (Scopus, OpenAlex, Web of Science)"
+            onClick={() => openAdd('import')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="doclist" size={16} />
+          </button>
+          <button
+            type="button"
+            className="qa-btn"
+            aria-label="Colar DOI ou link do artigo"
+            data-tip="Colar DOI ou link do artigo"
+            onClick={() => openAdd('doi')}
+            disabled={!ready || !!busy}
+          >
+            <Icon name="link" size={16} />
+          </button>
+        </div>
+
       <div className="view-tabs" role="tablist" aria-label="Visões">
         {docs.map((d) => {
           const it = library.items.find((x) => x.id === d.itemId);

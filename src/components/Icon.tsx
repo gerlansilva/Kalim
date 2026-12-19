@@ -53,7 +53,9 @@ type IconName =
   | 'zoomOut'
   | 'panelLeft'
   | 'paperclip'
-  | 'grip';
+  | 'grip'
+  | 'upload'
+  | 'link';
 
 const PATHS: Record<IconName, string> = {
   home: 'M4 11 12 4l8 7M6 10v9h12v-9M10 19v-5h4v5',
@@ -109,6 +111,8 @@ const PATHS: Record<IconName, string> = {
   panelLeft: 'M4 5h16v14H4V5Zm6 0v14M15 9l-3 3 3 3',
   paperclip: 'M21 11.5 12.4 20a5.6 5.6 0 0 1-8-8l8.6-8.5a3.8 3.8 0 0 1 5.4 5.4l-8.6 8.5a1.9 1.9 0 0 1-2.7-2.7l7.9-7.8',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  upload: 'M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 20h16',
+  link: 'M10.5 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L12 6.2M13.5 10.5a4 4 0 0 0-5.7 0L5 13.3a4 4 0 0 0 5.7 5.7l1.3-1.2',
 };
 
 export function Icon({ name, size = 16, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {

@@ -646,8 +646,8 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
           <div className="modal-body">
             <div className="dropzone sm" onClick={() => importInput.current?.click()} role="button" tabIndex={0}>
               <Icon name="folder" size={22} />
-              <b>Escolher arquivo .bib, .ris ou .json</b>
-              <span>Bibliotecas do Zotero, Mendeley, EndNote ou Litmaps.</span>
+              <b>Escolher arquivo .ris, .bib ou .json</b>
+              <span>Scopus, OpenAlex, Web of Science, Zotero, Mendeley, EndNote ou Litmaps.</span>
             </div>
             <input
               ref={importInput}

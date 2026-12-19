@@ -6270,3 +6270,89 @@ body { background: #f3f6f9; color: var(--cite-text); }
   .item-authors, .item-list .item-meta { font-size: 12.5px; }
   .add-btn { padding: 0 12px 0 10px; }
 }
+
+/* ===== Linha da biblioteca ainda mais próxima do Paperpile: alça, menu, ícones de nota/anexo/comentário ===== */
+
+.item-row > .c-sel { position: relative; }
+.item-row.selected .row-check { opacity: 1; }
+.row-grip {
+  position: absolute;
+  left: 0;
+  top: 23px;
+  display: inline-flex;
+  color: #c2cbd8;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.item-row:hover .row-grip,
+.item-row.selected .row-grip,
+.item-row:focus-within .row-grip { opacity: 1; }
+
+.item-list .item-row .item-title-row .c-title-text { font-weight: 700; }
+
+.row-actions { padding-top: 0; }
+.row-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #98a5b6;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+.row-more:hover { background: #eef3fb; color: var(--cite-blue); }
+
+.item-list .item-meta .meta-type { font-style: italic; }
+.row-labels-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 21px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid #d5dce7;
+  border-radius: 5px;
+  background: #fff;
+  color: #98a5b6;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s;
+}
+.row-labels-btn:hover { border-color: var(--cite-blue); color: var(--cite-blue); }
+
+.item-labels { margin-top: 1px; }
+.item-icons { display: flex; align-items: center; gap: 12px; margin-top: 3px; }
+.item-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #bcc6d3;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+.item-ico.on { color: #8d99a9; }
+.item-ico:hover:not(:disabled) { color: var(--cite-blue); }
+.item-ico:disabled { cursor: default; opacity: 0.75; }
+.item-ico-n { font-size: 10.5px; font-weight: 600; color: inherit; }
+
+@media (max-width: 760px) {
+  .item-list .item-row .item-title-row .c-title-text { font-size: 14px; }
+  .row-labels-btn { display: none; }
+  .row-grip { top: 21px; }
+}
+.item-ico.item-expand { margin-left: -4px; }
+.item-ico.item-expand svg { transform: rotate(-90deg); transition: transform 0.15s; }
+.item-ico.item-expand.open svg { transform: none; }

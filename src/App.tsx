@@ -2411,22 +2411,10 @@ export default function App() {
                     <span className="c-sel">
                       <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
                       <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
+                      <span className="row-grip" aria-hidden="true"><Icon name="grip" size={12} /></span>
                     </span>
                     <div className="item-main">
                       <div className="item-line">
-                        {childCount > 0 ? (
-                          <button
-                            type="button"
-                            className={'row-expand' + (expanded ? ' open' : '')}
-                            aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
-                            aria-expanded={expanded}
-                            onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
-                          >
-                            <Icon name="chevron" size={11} />
-                          </button>
-                        ) : (
-                          <span className="row-expand" aria-hidden="true" />
-                        )}
                         <span className="item-title-row">
                           <span className="c-title-text" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
                           <button
@@ -2441,20 +2429,19 @@ export default function App() {
                           </button>
                         </span>
                         <span className="row-actions">
-                          {annCount > 0 && <em className="ind-n" title="Marcações no PDF">{annCount}</em>}
-                          {pdf && (
-                            <button type="button" className="pdf-pill row-pdf" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
-                              <Icon name="file" size={12} /> PDF
-                            </button>
-                          )}
                           <button
                             type="button"
-                            className="row-act"
-                            title="Excluir item"
-                            aria-label={`Excluir ${it.title || 'item'}`}
-                            onClick={(e) => { e.stopPropagation(); setDeleteTarget({ kind: 'item', item: it }); }}
+                            className="row-more"
+                            title="Mais ações"
+                            aria-label={`Mais ações para ${it.title || 'item'}`}
+                            aria-haspopup="menu"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const r = e.currentTarget.getBoundingClientRect();
+                              setCtxMenu({ x: Math.max(8, Math.min(r.right - 214, window.innerWidth - 222)), y: Math.min(r.bottom + 4, window.innerHeight - 280), item: it });
+                            }}
                           >
-                            <Icon name="trash" size={13} />
+                            <Icon name="more" size={16} />
                           </button>
                         </span>
                       </div>
@@ -2467,6 +2454,15 @@ export default function App() {
                         {it.source && <span className="meta-source" title={it.source}>{it.source}</span>}
                         {it.year != null && <span className="meta-year">{it.year}</span>}
                         <span className="meta-type">{itemTypeLabel(it.itemType)}</span>
+                        <button
+                          type="button"
+                          className="row-labels-btn"
+                          title="Rótulos e metadados"
+                          aria-label={`Editar rótulos e metadados de ${it.title || 'item'}`}
+                          onClick={(e) => { e.stopPropagation(); openEditMetadata(it); }}
+                        >
+                          <Icon name="more" size={12} />
+                        </button>
                       </div>
                       {rowTags.length > 0 && (
                         <div className="item-labels">
@@ -2488,20 +2484,53 @@ export default function App() {
                             </button>
                           ))}
                           {rowTags.length > 4 && <span className="row-tag-more">+{rowTags.length - 4}</span>}
-                          {note && (
-                            <span className="row-note" title="Este item tem notas no painel">
-                              <Icon name="paste" size={11} /> Nota
-                            </span>
-                          )}
                         </div>
                       )}
-                      {rowTags.length === 0 && note && (
-                        <div className="item-labels">
-                          <span className="row-note" title="Este item tem notas no painel">
-                            <Icon name="paste" size={11} /> Nota
-                          </span>
-                        </div>
-                      )}
+                      <div className="item-icons">
+                        <button
+                          type="button"
+                          className={'item-ico' + (note ? ' on' : '')}
+                          title={note ? 'Ver notas no painel' : 'Sem notas'}
+                          aria-label={note ? 'Ver notas' : 'Sem notas'}
+                          disabled={!note}
+                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                        >
+                          <Icon name="paste" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={'item-ico' + (pdf ? ' on' : '')}
+                          title={pdf ? 'Abrir PDF' : 'Sem PDF'}
+                          aria-label={pdf ? 'Abrir PDF' : 'Sem PDF'}
+                          disabled={!pdf}
+                          onClick={(e) => { e.stopPropagation(); if (pdf) openAttachment(it, pdf); }}
+                        >
+                          <Icon name="paperclip" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={'item-ico' + (annCount > 0 ? ' on' : '')}
+                          title={annCount > 0 ? `${annCount} marcação(ões) no PDF` : 'Sem marcações no PDF'}
+                          aria-label={annCount > 0 ? `${annCount} marcações no PDF` : 'Sem marcações no PDF'}
+                          disabled={annCount === 0}
+                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                        >
+                          <Icon name="comment" size={14} />
+                          {annCount > 0 && <span className="item-ico-n">{annCount}</span>}
+                        </button>
+                        {childCount > 0 && (
+                          <button
+                            type="button"
+                            className={'item-ico item-expand' + (expanded ? ' open' : '')}
+                            title={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
+                            aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
+                            aria-expanded={expanded}
+                            onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
+                          >
+                            <Icon name="chevron" size={12} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                   {expanded && childCount > 0 && (

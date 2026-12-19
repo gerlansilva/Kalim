@@ -1,4 +1,5 @@
 import { mergeParsed, registryMatches } from './lib/pdfparse';
+import { readCachedLibrary, writeCachedLibrary, cacheKey } from './lib/libcache';
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Annotation, AnnotationColor, Attachment, FolderFichamento, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
@@ -278,9 +279,24 @@ export default function App() {
     let cancelled = false;
     const demo = new DemoStorage();
     storageRef.current = demo;
-    demo.load().then(async (lib) => {
+    const s0 = settingsRef.current;
+    let auto0 = false;
+    try {
+      auto0 = localStorage.getItem(AUTOCONNECT_KEY) === '1';
+    } catch {
+      auto0 = false;
+    }
+    const ckey = cacheKey(s0.githubOwner, s0.githubRepo, s0.githubBranch, s0.githubPath);
+    const cachedP = auto0 && s0.githubToken.trim() && s0.githubOwner.trim() && s0.githubRepo.trim() ? readCachedLibrary(ckey) : Promise.resolve(null);
+    Promise.all([demo.load(), cachedP]).then(async ([lib, cached]) => {
       if (cancelled) return;
-      setLibraryBoth(lib);
+      if (cached) {
+        cachedViewRef.current = true;
+        setLibraryBoth(cached);
+        setMode('github');
+      } else {
+        setLibraryBoth(lib);
+      }
       setReady(true);
       if (autoTriedRef.current) return;
       autoTriedRef.current = true;
@@ -305,14 +321,22 @@ export default function App() {
         storageRef.current = adapter;
         setRepoUrl(adapter.libraryUrl || '');
         setMode('github');
+        cachedViewRef.current = false;
         setLibraryBoth(adapter.loadedLibrary);
-        setSelectedId(null);
-        setFacets([]);
-        setFolder(null);
-        setTagFilter(null);
-        setSelectedIds(new Set());
-        setQuery('');
+        if (!cached) {
+          setSelectedId(null);
+          setFacets([]);
+          setFolder(null);
+          setTagFilter(null);
+          setSelectedIds(new Set());
+          setQuery('');
+        }
       } catch (e) {
+        if (cachedViewRef.current) {
+          cachedViewRef.current = false;
+          setMode('demo');
+          setLibraryBoth(lib);
+        }
         if (!cancelled) {
           toast('error', `Não foi possível reconectar ao GitHub: ${e instanceof Error ? e.message : 'erro desconhecido'}`);
         }
@@ -327,12 +351,25 @@ export default function App() {
 
   /* --------------------------------- commits --------------------------------- */
 
+  useEffect(() => {
+    if (mode !== 'github' || cachedViewRef.current) return;
+    const s = settingsRef.current;
+    const key = cacheKey(s.githubOwner, s.githubRepo, s.githubBranch, s.githubPath);
+    const t = window.setTimeout(() => void writeCachedLibrary(key, library), 1200);
+    return () => window.clearTimeout(t);
+  }, [library, mode]);
+
+  const cachedViewRef = useRef(false);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSaveRef = useRef<Library | null>(null);
   const commit = useCallback(
     async (updater: (lib: Library) => Library | null, opts: { force?: boolean; optimistic?: boolean } = {}): Promise<CommitResult> => {
       const adapter = storageRef.current;
       if (!adapter) return 'error';
+      if (cachedViewRef.current) {
+        toast('info', 'Conectando ao GitHub… espere um instante para editar.');
+        return 'skipped';
+      }
       const base = libraryRef.current;
       const updated = updater(base);
       if (!updated) return 'skipped';
@@ -1095,7 +1132,7 @@ export default function App() {
       const result = await commit((lib) => ({
         ...lib,
         items: lib.items.map((it) => (it.id === edited.id ? edited : it)),
-      }));
+      }), { optimistic: true });
       if (result === 'ok') return true;
       if (result === 'conflict') toast('info', 'Resolva o conflito para salvar suas edições.');
       return false;
@@ -1255,11 +1292,11 @@ export default function App() {
     }
   }, [commit, toast]);
   const moveToFolder = useCallback(async (itemId: string, path: string) => {
-    await commit((lib) => ({ ...lib, items: lib.items.map((it) => (it.id === itemId ? { ...it, collections: Array.from(new Set([...(it.collections ?? []), path])) } : it)) }));
+    await commit((lib) => ({ ...lib, items: lib.items.map((it) => (it.id === itemId ? { ...it, collections: Array.from(new Set([...(it.collections ?? []), path])) } : it)) }), { optimistic: true });
   }, [commit]);
   const renameCategory = useCallback(
     async (color: AnnotationColor, name: string) => {
-      await commit((lib) => ({ ...lib, categories: { ...(lib.categories ?? {}), [color]: name.trim().slice(0, 40) } }));
+      await commit((lib) => ({ ...lib, categories: { ...(lib.categories ?? {}), [color]: name.trim().slice(0, 40) } }), { optimistic: true });
     },
     [commit],
   );
@@ -1275,7 +1312,7 @@ export default function App() {
       const newTok = `${field}:"${target.replace(/"/g, '')}"`;
       setQuery((q) => (q.includes(oldTok) ? q.split(oldTok).join(newTok) : q));
       if (kind === 'tag') setTagFilter((cur) => (cur === fromText ? target : cur));
-      await commit((lib) => ({ ...lib, items: renameLibraryValue(lib.items, kind, fromText, target) }));
+      await commit((lib) => ({ ...lib, items: renameLibraryValue(lib.items, kind, fromText, target) }), { optimistic: true });
       toast('success', `“${fromText}” renomeado para “${target}” em toda a biblioteca.`);
     },
     [commit, toast],
@@ -1284,7 +1321,7 @@ export default function App() {
   const updateFichamento = useCallback(
     (path: string, updater: (current: FolderFichamento) => FolderFichamento) => {
       const stamp = nowIso();
-      void commit((lib) => updateFolderFichamento(lib, path, updater, stamp));
+      void commit((lib) => updateFolderFichamento(lib, path, updater, stamp), { optimistic: true });
     },
     [commit],
   );
@@ -1307,7 +1344,7 @@ export default function App() {
                 }
               : x,
           ),
-        }));
+        }), { optimistic: true });
       }
       toast('info', fresh.length ? `${fresh.length} ${fresh.length === 1 ? 'referência adicionada' : 'referências adicionadas'}` : 'Nenhuma referência nova');
       return fresh.length;
@@ -1616,7 +1653,7 @@ export default function App() {
       const result = await commit((lib) => ({
         ...lib,
         items: lib.items.map((it) => (selectedIds.has(it.id) ? { ...it, readingStatus: status, modified: nowIso() } : it)),
-      }));
+      }), { optimistic: true });
       if (result === 'ok') {
         toast('success', `${n} item(ns) marcado(s) como ${status === 'read' ? 'lido(s)' : 'a ler'}.`);
       }

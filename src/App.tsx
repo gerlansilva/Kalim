@@ -1,6 +1,6 @@
 import { mergeParsed, registryMatches } from './lib/pdfparse';
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
+import type { Annotation, AnnotationColor, Attachment, FolderFichamento, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
 import { InternetResults } from './components/InternetResults';
@@ -14,7 +14,7 @@ const PdfViewer = lazy(() => import('./components/PdfReader').then((m) => ({ def
 import { MatrixView } from './components/MatrixView';
 import { WriteView } from './components/WriteView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
-import { buildMatrix } from './lib/matrix';
+import { updateFolderFichamento } from './lib/fichamento';
 import {
   deleteFolderInLibrary,
   folderRenameTarget,
@@ -153,7 +153,8 @@ export default function App() {
   const [newTagOpen, setNewTagOpen] = useState(false);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<'library' | 'matrix' | 'write'>('library');
+  const [centerTab, setCenterTab] = useState<'library' | 'write'>('library');
+  const [folderTab, setFolderTab] = useState<'docs' | 'fichamento'>('docs');
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('kalim-side-collapsed') === '1'; } catch { return false; } });
   const toggleSide = () => setSideCollapsed((v) => { const n = !v; try { localStorage.setItem('kalim-side-collapsed', n ? '1' : '0'); } catch { /* ignora */ } return n; });
@@ -1106,14 +1107,6 @@ export default function App() {
     openDoc(itemId, attachmentId, page);
   }, [openDoc]);
 
-  const openMatrix = useCallback(() => {
-    setSelectedId(null);
-    setNetQuery('');
-    setCenterTab('matrix');
-    setSideOpen(false);
-    setStateOpen(false);
-  }, []);
-
   const openWrite = useCallback(() => {
     setSelectedId(null);
     setNetQuery('');
@@ -1201,7 +1194,13 @@ export default function App() {
     const result = await commit((cur) => deleteFolderInLibrary(cur, path, stamp));
     if (result === 'ok') {
       setOpenFolders((prev) => new Set(Array.from(prev).filter((p) => p !== path && !p.startsWith(path + '/'))));
-      setFolder((cur) => (cur && (cur === path || cur.startsWith(path + '/')) ? null : cur));
+      setFolder((cur) => {
+        if (cur && (cur === path || cur.startsWith(path + '/'))) {
+          setFolderTab('docs');
+          return null;
+        }
+        return cur;
+      });
       setRenamingFolder((cur) => (cur === path ? null : cur));
       toast('success', `Pasta “${path}” excluída.`);
     }
@@ -1212,6 +1211,14 @@ export default function App() {
   const renameCategory = useCallback(
     async (color: AnnotationColor, name: string) => {
       await commit((lib) => ({ ...lib, categories: { ...(lib.categories ?? {}), [color]: name.trim().slice(0, 40) } }));
+    },
+    [commit],
+  );
+
+  const updateFichamento = useCallback(
+    (path: string, updater: (current: FolderFichamento) => FolderFichamento) => {
+      const stamp = nowIso();
+      void commit((lib) => updateFolderFichamento(lib, path, updater, stamp));
     },
     [commit],
   );
@@ -1429,8 +1436,9 @@ export default function App() {
               <>
                 <button type="button" className="ftree-name" title={path} onClick={() => {
                   setFolder(folder === path ? null : path);
+                  setFolderTab('docs');
                   setNetQuery('');
-                  if (centerTab !== 'matrix') setCenterTab('library');
+                  if (centerTab !== 'library') setCenterTab('library');
                   setSideOpen(false);
                 }}>
                   <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
@@ -1494,8 +1502,6 @@ export default function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [library]);
 
-  const matrixStats = useMemo(() => buildMatrix(library.items, library.categories), [library]);
-
   /* ----------------------------- filtros e seleção ----------------------------- */
 
   const toggleFacet = useCallback((f: FacetKey) => {
@@ -1506,6 +1512,7 @@ export default function App() {
     setQuery('');
     setFacets([]);
     setFolder(null);
+    setFolderTab('docs');
     setTagFilter(null);
   }, []);
 
@@ -1858,6 +1865,7 @@ export default function App() {
       if (e.key === '/') {
         e.preventDefault();
         setCenterTab('library');
+        setFolderTab('docs');
         setLibSearchOpen(true);
         window.setTimeout(() => {
           searchInputRef.current?.focus();
@@ -1936,6 +1944,7 @@ export default function App() {
   const mobileFacetValue = facets.length === 1 ? facets[0] : 'all';
   const bulkReadToggle: 'read' | 'toRead' = selectedItems.some((it) => (it.readingStatus ?? 'toRead') !== 'read') ? 'read' : 'toRead';
   const internetMode = centerTab === 'library' && netQuery.trim().length > 0;
+  const folderFichaView = centerTab === 'library' && Boolean(folder) && folderTab === 'fichamento' && !internetMode;
 
   return (
     <div
@@ -2044,7 +2053,7 @@ export default function App() {
         className={
           'workspace' +
           (sideCollapsed ? ' side-collapsed' : '') +
-          (centerTab === 'matrix' ? ' is-matrix' : '') +
+          (folderFichaView ? ' is-matrix' : '') +
           (centerTab === 'write' ? ' is-write' : '')
         }
       >
@@ -2099,15 +2108,6 @@ export default function App() {
                     <em>{counts[id]}</em>
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className={'side-item' + (centerTab === 'matrix' ? ' active' : '')}
-                  onClick={openMatrix}
-                  title="Fichamento"
-                >
-                  <Icon name="columns" size={15} />
-                  <span>Fichamento</span>
-                </button>
                 <button
                   type="button"
                   className={'side-item' + (centerTab === 'write' ? ' active' : '')}
@@ -2277,9 +2277,15 @@ export default function App() {
           <div className="center-head">
             <div className="view-title">
               <b>{internetMode ? 'Na internet' : heading}</b>
-              <span>{internetMode ? 'OpenAlex · Crossref' : <>{filteredItems.length}{headingDetail}</>}</span>
+              <span>
+                {internetMode
+                  ? 'OpenAlex · Crossref'
+                  : folderFichaView
+                    ? `${matrixItems.length} ${matrixItems.length === 1 ? 'documento' : 'documentos'} · síntese e fichas`
+                    : <>{filteredItems.length}{headingDetail}</>}
+              </span>
             </div>
-            {!internetMode && (
+            {!internetMode && !folderFichaView && (
             <div className="head-actions">
               <div className="sortbox head-sort">
                 <select
@@ -2374,7 +2380,33 @@ export default function App() {
             )}
           </div>
 
-          {!internetMode && (libSearchOpen || query) && (
+          {!internetMode && folder && (
+            <div className="folder-tabs" role="tablist" aria-label={`Visão da pasta ${folder}`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={folderTab === 'docs'}
+                className={'folder-tab' + (folderTab === 'docs' ? ' on' : '')}
+                onClick={() => setFolderTab('docs')}
+              >
+                <Icon name="book" size={14} /> Documentos <em>{folderCount(folder)}</em>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={folderTab === 'fichamento'}
+                className={'folder-tab' + (folderTab === 'fichamento' ? ' on' : '')}
+                onClick={() => {
+                  setFolderTab('fichamento');
+                  setSelectedId(null);
+                }}
+              >
+                <Icon name="columns" size={14} /> Fichamento
+              </button>
+            </div>
+          )}
+
+          {!internetMode && !folderFichaView && (libSearchOpen || query) && (
             <div
               className="lib-search-bar"
               onFocus={() => setSearchOpen(true)}
@@ -2469,6 +2501,17 @@ export default function App() {
                 setSideOpen(false);
               }}
             />
+          ) : folderFichaView && folder ? (
+            <MatrixView
+              key={folder}
+              items={matrixItems}
+              folderName={folder}
+              fichamento={library.fichamentos?.[folder]}
+              categories={library.categories}
+              onRename={(c, n) => void renameCategory(c, n)}
+              onOpenExcerpt={openExcerpt}
+              onFichamento={(updater) => updateFichamento(folder, updater)}
+            />
           ) : (
           <>
           <div className="center-sub" hidden={!hasAnyFilter}>
@@ -2484,7 +2527,7 @@ export default function App() {
                 </button>
               )}
               {folder && (
-                <button type="button" className="fchip" onClick={() => setFolder(null)}>
+                <button type="button" className="fchip" onClick={() => { setFolder(null); setFolderTab('docs'); }}>
                   Pasta: {folder} <Icon name="x" size={11} />
                 </button>
               )}
@@ -2865,36 +2908,6 @@ export default function App() {
           </>
           )}
             </>
-          )}
-          {centerTab === 'matrix' && (
-            folder ? (
-              <MatrixView
-                key={folder}
-                items={matrixItems}
-                folderName={folder}
-                categories={library.categories}
-                onRename={(c, n) => void renameCategory(c, n)}
-                onOpenExcerpt={openExcerpt}
-              />
-            ) : (
-              <div className="fx fx-empty fx-folder-pick">
-                <Icon name="columns" size={28} />
-                <b>Fichamento por pasta</b>
-                <p>Escolha uma pasta para ver os trechos marcados dos artigos dela. Cada pasta tem o seu próprio fichamento.</p>
-                {folders.length > 0 ? (
-                  <div className="fx-folder-list">
-                    {folders.map((f) => (
-                      <button key={f} type="button" className="btn sm" onClick={() => setFolder(f)}>
-                        <Icon name="folder" size={13} /> {f}
-                        <em>{folderCount(f)}</em>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="fx-empty-hint">Crie uma pasta na barra lateral e arraste artigos para ela.</p>
-                )}
-              </div>
-            )
           )}
           {centerTab === 'write' && <WriteView items={library.items} onToast={toast} />}
         </section>

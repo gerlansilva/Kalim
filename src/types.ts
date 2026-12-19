@@ -165,6 +165,37 @@ export interface Item {
   modified: string;
 }
 
+export type FichamentoDecision = 'incluir' | 'excluir' | 'pendente';
+
+export interface FichamentoMemo {
+  /** Função da citação (ex.: definição conceitual, apoio teórico…). */
+  funcao?: string;
+  /** Obra/referência citada no texto, se houver. */
+  ref?: string;
+  texto?: string;
+  /** Páginas ou localização no texto. */
+  paginas?: string;
+}
+
+export interface FolderDocFicha {
+  decisao?: FichamentoDecision;
+  justificativa?: string;
+  /** Respostas dos eixos/campos definidos para a pasta. */
+  campos?: Record<string, string>;
+  /** Como o documento usa outras obras citadas. */
+  memorandos?: FichamentoMemo[];
+}
+
+export interface FolderFichamento {
+  /** Eixos/campos da ficha desta pasta (ausente = eixos padrão). */
+  eixos?: string[];
+  /** Síntese do conjunto de documentos da pasta. */
+  sintese?: string;
+  /** Ficha por documento (chave = id do item). */
+  docs?: Record<string, FolderDocFicha>;
+  atualizadoEm?: string;
+}
+
 export interface Library {
   version: 1;
   revision: number;
@@ -173,6 +204,8 @@ export interface Library {
   /** Nome da categoria de cada cor de marca-texto (coluna do fichamento). */
   folders?: string[];
   categories?: Partial<Record<AnnotationColor, string>>;
+  /** Fichamentos vinculados às pastas (chave = caminho da pasta, ex.: "Revisão/Livros"). */
+  fichamentos?: Record<string, FolderFichamento>;
 }
 
 export interface Settings {

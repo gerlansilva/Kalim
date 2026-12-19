@@ -1,5 +1,24 @@
-import { useMemo, useRef, useState } from 'react';
-import type { AnnotationColor, Item, Library } from '../types';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnnotationColor,
+  FichamentoDecision,
+  FichamentoMemo,
+  FolderDocFicha,
+  FolderFichamento,
+  Item,
+  Library,
+} from '../types';
+import {
+  DECISAO_LABELS,
+  FUNCOES_CITACAO,
+  cleanDocFicha,
+  fichaDoDoc,
+  fichaEixos,
+  fichamentoToMarkdown,
+  setDocFicha,
+  setFolderEixos,
+  setFolderSintese,
+} from '../lib/fichamento';
 import { abntInText, buildMatrix, excerptLine, matrixToCsv, matrixToLongCsv, matrixToMarkdown } from '../lib/matrix';
 import { Icon } from './Icon';
 
@@ -9,8 +28,12 @@ interface MatrixViewProps {
   onRename: (color: AnnotationColor, name: string) => void;
   /** Abre o PDF do item na página do trecho clicado. */
   onOpenExcerpt: (itemId: string, attachmentId: string, page: number) => void;
-  /** Pasta à qual o fichamento está restrito. */
-  folderName?: string;
+  /** Pasta dona deste fichamento. */
+  folderName: string;
+  /** Fichamento guardado para a pasta. */
+  fichamento?: FolderFichamento;
+  /** Atualiza o fichamento da pasta (salvo em library.json). */
+  onFichamento: (updater: (current: FolderFichamento) => FolderFichamento) => void;
 }
 
 function download(name: string, text: string, mime: string) {
@@ -22,6 +45,17 @@ function download(name: string, text: string, mime: string) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function fileSlug(name: string): string {
+  return (
+    name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase() || 'pasta'
+  );
 }
 
 function ColumnName({ name, onSave }: { name: string; onSave: (v: string) => void }) {
@@ -66,15 +100,324 @@ function ColumnName({ name, onSave }: { name: string; onSave: (v: string) => voi
   );
 }
 
-export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderName }: MatrixViewProps) {
+function FolderSynthesis({
+  sintese,
+  eixos,
+  onSintese,
+  onEixos,
+}: {
+  sintese: string;
+  eixos: string[];
+  onSintese: (value: string) => void;
+  onEixos: (next: string[]) => void;
+}) {
+  const [text, setText] = useState(sintese);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const [newEixo, setNewEixo] = useState('');
+
+  useEffect(() => {
+    setText(sintese);
+    textRef.current = sintese;
+  }, [sintese]);
+
+  const saveText = () => {
+    const value = textRef.current.trim();
+    if (value === sintese.trim()) return;
+    onSintese(value);
+  };
+
+  const addEixo = () => {
+    const name = newEixo.trim().slice(0, 60);
+    if (!name || eixos.includes(name) || eixos.length >= 16) return;
+    onEixos([...eixos, name]);
+    setNewEixo('');
+  };
+
+  return (
+    <section className="fch-synth" aria-label="Síntese da pasta">
+      <div className="fch-synth-head">
+        <b><Icon name="quote" size={14} /> Síntese da pasta</b>
+        <span>O que estes documentos dizem juntos: consensos, tensões, lacunas. Salva ao sair do campo.</span>
+      </div>
+      <textarea
+        className="fch-textarea fch-synth-text"
+        value={text}
+        placeholder="Escreva a síntese do conjunto de documentos desta pasta…"
+        aria-label="Síntese da pasta"
+        onChange={(e) => { textRef.current = e.target.value; setText(e.target.value); }}
+        onBlur={saveText}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') e.currentTarget.blur();
+        }}
+      />
+      <div className="fch-eixos">
+        <span className="fch-eixos-label">Eixos da ficha</span>
+        {eixos.map((eixo) => (
+          <span className="fch-eixo-chip" key={eixo}>
+            {eixo}
+            <button
+              type="button"
+              title={`Remover eixo “${eixo}”`}
+              aria-label={`Remover eixo ${eixo}`}
+              onClick={() => onEixos(eixos.filter((x) => x !== eixo))}
+            >
+              <Icon name="x" size={11} />
+            </button>
+          </span>
+        ))}
+        <span className="fch-eixo-add">
+          <input
+            value={newEixo}
+            maxLength={60}
+            placeholder="Novo eixo…"
+            aria-label="Nome do novo eixo"
+            onChange={(e) => setNewEixo(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addEixo();
+              }
+            }}
+          />
+          <button type="button" onClick={addEixo} disabled={!newEixo.trim()}>
+            <Icon name="plus" size={11} /> Eixo
+          </button>
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function nextMemo(memos: FichamentoMemo[] | undefined): FichamentoMemo[] {
+  return [...(memos ?? []), { funcao: FUNCOES_CITACAO[0], texto: '' }];
+}
+
+function DocFicha({
+  doc,
+  eixos,
+  onSave,
+}: {
+  doc: FolderDocFicha;
+  eixos: string[];
+  onSave: (doc: FolderDocFicha) => void;
+}) {
+  const [draft, setDraft] = useState<FolderDocFicha>(() => ({
+    ...doc,
+    campos: { ...(doc.campos ?? {}) },
+    memorandos: (doc.memorandos ?? []).map((m) => ({ ...m })),
+  }));
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const savedClean = cleanDocFicha(doc);
+
+  const apply = (next: FolderDocFicha) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  const save = (next: FolderDocFicha) => {
+    const cleaned = cleanDocFicha(next);
+    if (JSON.stringify(cleaned) === JSON.stringify(savedClean)) return;
+    onSave(cleaned);
+  };
+
+  const setDecision = (decisao: FichamentoDecision) => {
+    const next: FolderDocFicha = { ...draftRef.current, decisao: decisao === 'pendente' ? undefined : decisao };
+    apply(next);
+    save(next);
+  };
+
+  const setCampo = (eixo: string, value: string) => {
+    const cur = draftRef.current;
+    apply({ ...cur, campos: { ...(cur.campos ?? {}), [eixo]: value } });
+  };
+
+  const setMemo = (index: number, patch: Partial<FichamentoMemo>, commitNow = false) => {
+    const cur = draftRef.current;
+    const memorandos = (cur.memorandos ?? []).map((m, i) => (i === index ? { ...m, ...patch } : m));
+    const next: FolderDocFicha = { ...cur, memorandos };
+    apply(next);
+    if (commitNow) save(next);
+  };
+
+  const addMemo = () => {
+    const cur = draftRef.current;
+    apply({ ...cur, memorandos: nextMemo(cur.memorandos) });
+  };
+
+  const removeMemo = (index: number) => {
+    const cur = draftRef.current;
+    const memorandos = (cur.memorandos ?? []).filter((_, i) => i !== index);
+    const next: FolderDocFicha = { ...cur, memorandos };
+    apply(next);
+    save(next);
+  };
+
+  const decisao: FichamentoDecision = draft.decisao ?? 'pendente';
+  const memos = draft.memorandos ?? [];
+
+  return (
+    <div className="fch-doc-grid">
+      <div className="fch-doc-col">
+        <div className="fch-doc-head">
+          <b><Icon name="edit" size={13} /> Ficha do documento</b>
+          <div className="fch-decisao" role="group" aria-label="Decisão de elegibilidade">
+            {(['incluir', 'excluir', 'pendente'] as FichamentoDecision[]).map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className={`fch-dec-btn ${opt}${decisao === opt ? ' on' : ''}`}
+                aria-pressed={decisao === opt}
+                onClick={() => setDecision(opt)}
+              >
+                {DECISAO_LABELS[opt]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="fch-field">
+          <span>Justificativa da decisão</span>
+          <textarea
+            className="fch-textarea"
+            rows={2}
+            value={draft.justificativa ?? ''}
+            placeholder="Por que incluir ou excluir este documento do corpus?"
+            onChange={(e) => apply({ ...draftRef.current, justificativa: e.target.value })}
+            onBlur={() => save(draftRef.current)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') e.currentTarget.blur();
+            }}
+          />
+        </label>
+        {eixos.length === 0 ? (
+          <div className="fch-empty-note">Nenhum eixo definido para esta pasta. Adicione eixos no bloco de síntese acima.</div>
+        ) : (
+          eixos.map((eixo) => (
+            <label className="fch-field" key={eixo}>
+              <span>{eixo}</span>
+              <textarea
+                className="fch-textarea"
+                rows={2}
+                value={draft.campos?.[eixo] ?? ''}
+                placeholder={`Anote ${eixo.toLowerCase()} neste documento…`}
+                onChange={(e) => setCampo(eixo, e.target.value)}
+                onBlur={() => save(draftRef.current)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') e.currentTarget.blur();
+                }}
+              />
+            </label>
+          ))
+        )}
+      </div>
+
+      <div className="fch-doc-col">
+        <div className="fch-memos-head">
+          <b><Icon name="quote" size={13} /> Memorandos de citação</b>
+          <button type="button" className="btn sm" onClick={addMemo}>
+            <Icon name="plus" size={12} /> Memorando
+          </button>
+        </div>
+        {memos.length === 0 ? (
+          <div className="fch-empty-note">
+            Registre como este documento usa outras obras: função da citação, trecho e páginas.
+          </div>
+        ) : (
+          <div className="fch-memos">
+            {memos.map((memo, index) => (
+              <div className="fch-memo" key={index}>
+                <div className="fch-memo-top">
+                  <select
+                    className="fch-select"
+                    aria-label="Função da citação"
+                    value={memo.funcao || FUNCOES_CITACAO[0]}
+                    onChange={(e) => setMemo(index, { funcao: e.target.value }, true)}
+                  >
+                    {FUNCOES_CITACAO.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                  <input
+                    className="fch-input fch-memo-ref"
+                    placeholder="Obra/referência citada (opcional)"
+                    aria-label="Obra ou referência citada"
+                    value={memo.ref ?? ''}
+                    onChange={(e) => setMemo(index, { ref: e.target.value })}
+                    onBlur={() => save(draftRef.current)}
+                  />
+                  <input
+                    className="fch-input"
+                    placeholder="p. ex.: p. 12"
+                    aria-label="Páginas do memorando"
+                    value={memo.paginas ?? ''}
+                    onChange={(e) => setMemo(index, { paginas: e.target.value })}
+                    onBlur={() => save(draftRef.current)}
+                  />
+                  <button
+                    type="button"
+                    className="fch-memo-del"
+                    title="Remover memorando"
+                    aria-label="Remover memorando"
+                    onClick={() => removeMemo(index)}
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </div>
+                <textarea
+                  className="fch-textarea"
+                  rows={2}
+                  placeholder="Como o texto usa esta obra? (ex.: define o conceito de X, critica a abordagem Y…)"
+                  aria-label="Memorando"
+                  value={memo.texto ?? ''}
+                  onChange={(e) => setMemo(index, { texto: e.target.value })}
+                  onBlur={() => save(draftRef.current)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') e.currentTarget.blur();
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function MatrixView({
+  items,
+  categories,
+  onRename,
+  onOpenExcerpt,
+  folderName,
+  fichamento,
+  onFichamento,
+}: MatrixViewProps) {
   const matrix = useMemo(() => buildMatrix(items, categories), [items, categories]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
+  const ficha = fichamento ?? {};
+  const eixos = fichaEixos(ficha);
 
-  const allOpen = matrix.rows.length > 0 && matrix.rows.every((r) => open[r.item.id]);
-  const toggleAll = () => setOpen(Object.fromEntries(matrix.rows.map((r) => [r.item.id, !allOpen])));
+  const rows = useMemo(() => {
+    const byId = new Map(matrix.rows.map((r) => [r.item.id, r]));
+    return [...items]
+      .sort(
+        (a, b) =>
+          (b.year ?? 0) - (a.year ?? 0) ||
+          (a.title || '').localeCompare(b.title || '', 'pt-BR', { sensitivity: 'base' }),
+      )
+      .map((item) => {
+        const row = byId.get(item.id);
+        return { item, cells: row?.cells ?? {}, total: row?.total ?? 0 };
+      });
+  }, [items, matrix]);
+
+  const allOpen = rows.length > 0 && rows.every((r) => open[r.item.id]);
+  const toggleAll = () => setOpen(Object.fromEntries(rows.map((r) => [r.item.id, !allOpen])));
 
   async function copyMarkdown() {
     setMenu(false);
@@ -89,34 +432,34 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderN
     }
   }
 
-  const folderChip = folderName ? (
-    <span className="fx-folder-chip" title={folderName}>
-      <Icon name="folder" size={13} /> {folderName}
-    </span>
-  ) : null;
+  const saveSintese = (value: string) => {
+    onFichamento((cur) => setFolderSintese(cur, value));
+  };
+  const saveEixos = (next: string[]) => {
+    onFichamento((cur) => setFolderEixos(cur, next));
+  };
+  const saveDoc = (itemId: string, doc: FolderDocFicha) => {
+    onFichamento((cur) => setDocFicha(cur, itemId, doc));
+  };
 
-  if (matrix.total === 0) {
+  if (items.length === 0) {
     return (
       <div className="fx fx-empty">
-        {folderChip}
-        <Icon name="quote" size={28} />
-        <p>
-          {folderName
-            ? `Nenhum trecho marcado nos PDFs dos artigos da pasta “${folderName}”.`
-            : 'Os trechos marcados nos PDFs aparecem aqui.'}
-        </p>
-        {folderName && (
-          <p className="fx-empty-hint">Marque trechos nos PDFs dos artigos desta pasta para montar o fichamento dela.</p>
-        )}
+        <Icon name="folder" size={28} />
+        <p>Esta pasta ainda não tem documentos.</p>
+        <p className="fx-empty-hint">Arraste artigos para a pasta na barra lateral ou use o menu “Adicionar à pasta”.</p>
       </div>
     );
   }
 
+  const docCount = rows.length;
+  const docLabel = docCount === 1 ? 'documento' : 'documentos';
+  const exLabel = matrix.total === 1 ? 'trecho' : 'trechos';
+
   return (
     <div className="fx">
       <div className="fx-bar">
-        {folderChip}
-        <span className="fx-count">{matrix.rows.length} documentos · {matrix.total} trechos</span>
+        <span className="fx-count">{docCount} {docLabel} · {matrix.total} {exLabel}</span>
         <span className="fx-spacer" />
         <button type="button" className="icon-btn" onClick={toggleAll} title={allOpen ? 'Recolher tudo' : 'Expandir tudo'} aria-label={allOpen ? 'Recolher tudo' : 'Expandir tudo'}>
           <Icon name="list" size={18} />
@@ -127,14 +470,42 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderN
           </button>
           {menu && (
             <div className="fx-menu" role="menu" onMouseLeave={() => setMenu(false)}>
-              <button type="button" role="menuitem" onClick={() => { setMenu(false); download('fichamento.csv', matrixToCsv(matrix), 'text/csv;charset=utf-8'); }}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(false);
+                  download('fichamento.csv', matrixToCsv(matrix), 'text/csv;charset=utf-8');
+                }}
+              >
                 Tabela (CSV)
               </button>
-              <button type="button" role="menuitem" onClick={() => { setMenu(false); download('trechos.csv', matrixToLongCsv(matrix), 'text/csv;charset=utf-8'); }}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(false);
+                  download('trechos.csv', matrixToLongCsv(matrix), 'text/csv;charset=utf-8');
+                }}
+              >
                 Um trecho por linha (CSV)
               </button>
               <button type="button" role="menuitem" onClick={() => void copyMarkdown()}>
                 Copiar Markdown
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(false);
+                  download(
+                    `fichamento-${fileSlug(folderName)}.md`,
+                    fichamentoToMarkdown(folderName, rows.map((r) => r.item), ficha, matrix),
+                    'text/markdown;charset=utf-8',
+                  );
+                }}
+              >
+                Ficha da pasta (Markdown)
               </button>
             </div>
           )}
@@ -142,10 +513,12 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderN
       </div>
 
       <div className="fx-scroll">
-        <table className="fx-table">
+        <FolderSynthesis sintese={ficha.sintese ?? ''} eixos={eixos} onSintese={saveSintese} onEixos={saveEixos} />
+        <table className={'fx-table' + (matrix.columns.length === 0 ? ' no-matrix' : '')}>
           <thead>
             <tr>
               <th scope="col" className="fx-doc-col">Documento</th>
+              <th scope="col" className="fx-ficha-col">Decisão</th>
               {matrix.columns.map((col) => (
                 <th key={col.key} scope="col">
                   <i className={'fx-dot hl-' + col.key} aria-hidden="true" />
@@ -156,52 +529,70 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderN
             </tr>
           </thead>
           <tbody>
-            {matrix.rows.map((row) => {
+            {rows.map((row) => {
               const expanded = !!open[row.item.id];
+              const doc = fichaDoDoc(ficha, row.item.id);
+              const decisao: FichamentoDecision = doc.decisao ?? 'pendente';
+              const memos = doc.memorandos?.length ?? 0;
               return (
-                <tr key={row.item.id}>
-                  <th scope="row" className="fx-doc">
-                    <button
-                      type="button"
-                      className={'fx-row-toggle' + (expanded ? ' open' : '')}
-                      onClick={() => setOpen((o) => ({ ...o, [row.item.id]: !expanded }))}
-                      aria-expanded={expanded}
-                      title={expanded ? 'Recolher' : 'Expandir'}
-                      aria-label={expanded ? 'Recolher linha' : 'Expandir linha'}
-                    >
-                      <Icon name="chevron" size={14} />
-                    </button>
-                    <div className="fx-title">{row.item.title || 'Sem título'}</div>
-                    <div className="fx-cite">{abntInText(row.item)}</div>
-                  </th>
-                  {matrix.columns.map((col) => {
-                    const list = row.cells[col.key] ?? [];
-                    if (!list.length) return <td key={col.key} className="fx-none">·</td>;
-                    const shown = expanded ? list : list.slice(0, 1);
-                    return (
-                      <td key={col.key}>
-                        <div className={expanded ? '' : 'fx-clamp'}>
-                          {shown.map((ex) => (
-                            <button
-                              key={ex.annotationId}
-                              type="button"
-                              className="fx-quote"
-                              onClick={() => onOpenExcerpt(row.item.id, ex.attachmentId, ex.page)}
-                              title={ex.note ? `Nota: ${ex.note}` : `Abrir o PDF na página ${ex.page}`}
-                            >
-                              {excerptLine(ex)}
+                <Fragment key={row.item.id}>
+                  <tr>
+                    <th scope="row" className="fx-doc">
+                      <button
+                        type="button"
+                        className={'fx-row-toggle' + (expanded ? ' open' : '')}
+                        onClick={() => setOpen((o) => ({ ...o, [row.item.id]: !expanded }))}
+                        aria-expanded={expanded}
+                        title={expanded ? 'Recolher' : 'Expandir ficha e trechos'}
+                        aria-label={expanded ? 'Recolher linha' : 'Expandir linha'}
+                      >
+                        <Icon name="chevron" size={14} />
+                      </button>
+                      <div className="fx-title">{row.item.title || 'Sem título'}</div>
+                      <div className="fx-cite">{abntInText(row.item)}</div>
+                    </th>
+                    <td className="fch-dec-cell">
+                      <span className={'fch-pill ' + decisao}>{DECISAO_LABELS[decisao]}</span>
+                      {memos > 0 && <span className="fch-memo-count">{memos} {memos === 1 ? 'memorando' : 'memorandos'}</span>}
+                    </td>
+                    {matrix.columns.map((col) => {
+                      const list = row.cells[col.key] ?? [];
+                      if (!list.length) return <td key={col.key} className="fx-none">·</td>;
+                      const shown = expanded ? list : list.slice(0, 1);
+                      return (
+                        <td key={col.key}>
+                          <div className={expanded ? '' : 'fx-clamp'}>
+                            {shown.map((ex) => (
+                              <button
+                                key={ex.annotationId}
+                                type="button"
+                                className="fx-quote"
+                                onClick={() => onOpenExcerpt(row.item.id, ex.attachmentId, ex.page)}
+                                title={ex.note ? `Nota: ${ex.note}` : `Abrir o PDF na página ${ex.page}`}
+                              >
+                                {excerptLine(ex)}
+                              </button>
+                            ))}
+                          </div>
+                          {!expanded && list.length > 1 && (
+                            <button type="button" className="fx-more" onClick={() => setOpen((o) => ({ ...o, [row.item.id]: true }))}>
+                              +{list.length - 1} {list.length > 2 ? 'trechos' : 'trecho'}
                             </button>
-                          ))}
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  {expanded && (
+                    <tr className="fch-row">
+                      <td colSpan={matrix.columns.length + 2}>
+                        <div className="fch-doc">
+                          <DocFicha doc={doc} eixos={eixos} onSave={(next) => saveDoc(row.item.id, next)} />
                         </div>
-                        {!expanded && list.length > 1 && (
-                          <button type="button" className="fx-more" onClick={() => setOpen((o) => ({ ...o, [row.item.id]: true }))}>
-                            +{list.length - 1} {list.length > 2 ? 'trechos' : 'trecho'}
-                          </button>
-                        )}
                       </td>
-                    );
-                  })}
-                </tr>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>

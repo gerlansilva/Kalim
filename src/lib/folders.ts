@@ -1,4 +1,4 @@
-import type { Library } from '../types';
+import type { FolderFichamento, Library } from '../types';
 import { uniqueStrings } from './util';
 
 /** Limpa o nome de uma pasta: sem barras, sem espaços nas pontas. */
@@ -47,7 +47,15 @@ export function renameFolderInLibrary(library: Library, path: string, rawName: s
     const next = uniqueStrings(cols.map((c) => replaceFolderPrefix(c, path, target)));
     return { ...it, collections: next, modified: stamp };
   });
-  return { ...library, folders, items };
+  let fichamentos: Record<string, FolderFichamento> | undefined;
+  if (library.fichamentos) {
+    const mapped: Record<string, FolderFichamento> = {};
+    for (const [key, value] of Object.entries(library.fichamentos)) {
+      mapped[replaceFolderPrefix(key, path, target)] = value;
+    }
+    fichamentos = mapped;
+  }
+  return fichamentos ? { ...library, folders, items, fichamentos } : { ...library, folders, items };
 }
 
 export function deleteFolderInLibrary(library: Library, path: string, stamp: string): Library | null {
@@ -60,6 +68,21 @@ export function deleteFolderInLibrary(library: Library, path: string, stamp: str
     touched = true;
     return { ...it, collections: cols.filter((c) => !isInside(c, path)), modified: stamp };
   });
-  if (!touched) return null;
+  let fichamentos: Record<string, FolderFichamento> | undefined;
+  let fichamentosChanged = false;
+  if (library.fichamentos) {
+    const kept: Record<string, FolderFichamento> = {};
+    for (const [key, value] of Object.entries(library.fichamentos)) {
+      if (isInside(key, path)) fichamentosChanged = true;
+      else kept[key] = value;
+    }
+    if (fichamentosChanged && Object.keys(kept).length) fichamentos = kept;
+  }
+  if (!touched && !fichamentosChanged) return null;
+  if (fichamentosChanged) {
+    if (fichamentos) return { ...library, folders, items, fichamentos };
+    const { fichamentos: _removed, ...rest } = library;
+    return { ...rest, folders, items };
+  }
   return { ...library, folders, items };
 }

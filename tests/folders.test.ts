@@ -43,6 +43,11 @@ function library(): Library {
     updatedAt: '2026-01-01T00:00:00.000Z',
     items: [item('a', ['Revisão']), item('b', ['Revisão/Livros', 'Outra']), item('c', ['Outra'])],
     folders: ['Revisão', 'Revisão/Livros', 'Outra'],
+    fichamentos: {
+      Revisão: { sintese: 'Síntese da revisão', docs: { a: { decisao: 'incluir', justificativa: 'Aderente' } } },
+      'Revisão/Livros': { docs: { b: { decisao: 'pendente' } } },
+      Outra: { sintese: 'Outra pasta' },
+    },
   };
 }
 
@@ -64,6 +69,10 @@ describe('pastas', () => {
     expect(next.items[0].modified).toBe(stamp);
     expect(next.items[2].modified).toBe('2026-01-01T00:00:00.000Z');
     expect(library().folders).toEqual(['Revisão', 'Revisão/Livros', 'Outra']);
+    expect(Object.keys(next.fichamentos ?? {})).toEqual(['Tese', 'Tese/Livros', 'Outra']);
+    expect(next.fichamentos?.Tese.sintese).toBe('Síntese da revisão');
+    expect(next.fichamentos?.['Tese/Livros'].docs?.b.decisao).toBe('pendente');
+    expect(library().fichamentos).toHaveProperty('Revisão');
   });
 
   it('exclui a pasta e as subpastas sem apagar os itens', () => {
@@ -73,6 +82,21 @@ describe('pastas', () => {
     expect(next.items.map((it) => it.id)).toEqual(['a', 'b', 'c']);
     expect(next.items.map((it) => it.collections)).toEqual([[], ['Outra'], ['Outra']]);
     expect(next.items[1].modified).toBe(stamp);
+    expect(Object.keys(next.fichamentos ?? {})).toEqual(['Outra']);
+    expect(next.fichamentos?.Outra.sintese).toBe('Outra pasta');
     expect(deleteFolderInLibrary(library(), 'Inexistente', stamp)).toBeNull();
+  });
+
+  it('remove só o fichamento quando a pasta existe apenas nele', () => {
+    const base = library();
+    const semPasta = {
+      ...base,
+      folders: ['Outra'],
+      items: [item('c', ['Outra'])],
+      fichamentos: { Antiga: { sintese: 'Guardada' }, Outra: { sintese: 'Fica' } },
+    };
+    const next = deleteFolderInLibrary(semPasta, 'Antiga', '2026-04-04T00:00:00.000Z')!;
+    expect(next).not.toBeNull();
+    expect(Object.keys(next.fichamentos ?? {})).toEqual(['Outra']);
   });
 });

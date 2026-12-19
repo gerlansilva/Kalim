@@ -6356,3 +6356,41 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .item-ico.item-expand { margin-left: -4px; }
 .item-ico.item-expand svg { transform: rotate(-90deg); transition: transform 0.15s; }
 .item-ico.item-expand.open svg { transform: none; }
+
+/* ===== Ações abaixo de cada referência: Resumo, Arquivo, Comentário, Metadados e Referências ===== */
+.item-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 3px;
+  margin: 3px 0 0 -6px;
+}
+.item-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #98a5b6;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s, background-color 0.12s;
+}
+.item-tool.on { color: #667085; }
+.item-tool:hover:not(:disabled) { color: var(--cite-blue); background: #eef3fb; }
+.item-tool:disabled { opacity: 0.45; cursor: default; }
+.item-tool.item-expand { padding: 0 5px; }
+.item-tool.item-expand svg { transform: rotate(-90deg); transition: transform 0.15s; }
+.item-tool.item-expand.open svg { transform: none; }
+
+@media (max-width: 760px) {
+  .item-tools { margin-left: -6px; gap: 1px 2px; }
+  .item-tool { height: 23px; padding: 0 5px; font-size: 11px; }
+}

@@ -2486,42 +2486,63 @@ export default function App() {
                           {rowTags.length > 4 && <span className="row-tag-more">+{rowTags.length - 4}</span>}
                         </div>
                       )}
-                      <div className="item-icons">
+                      <div className="item-tools">
                         <button
                           type="button"
-                          className={'item-ico' + (note ? ' on' : '')}
-                          title={note ? 'Ver notas no painel' : 'Sem notas'}
-                          aria-label={note ? 'Ver notas' : 'Sem notas'}
-                          disabled={!note}
+                          className={'item-tool' + (it.abstract?.trim() ? ' on' : '')}
+                          title={it.abstract?.trim() ? 'Ver resumo no painel' : 'Abrir painel para adicionar resumo'}
                           onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
                         >
-                          <Icon name="paste" size={14} />
+                          <Icon name="book" size={13} /> Resumo
                         </button>
                         <button
                           type="button"
-                          className={'item-ico' + (pdf ? ' on' : '')}
-                          title={pdf ? 'Abrir PDF' : 'Sem PDF'}
-                          aria-label={pdf ? 'Abrir PDF' : 'Sem PDF'}
+                          className={'item-tool' + (pdf ? ' on' : '')}
+                          title={pdf ? 'Abrir arquivo PDF' : 'Sem arquivo PDF'}
                           disabled={!pdf}
                           onClick={(e) => { e.stopPropagation(); if (pdf) openAttachment(it, pdf); }}
                         >
-                          <Icon name="paperclip" size={14} />
+                          <Icon name="paperclip" size={13} /> Arquivo
                         </button>
                         <button
                           type="button"
-                          className={'item-ico' + (annCount > 0 ? ' on' : '')}
-                          title={annCount > 0 ? `${annCount} marcação(ões) no PDF` : 'Sem marcações no PDF'}
-                          aria-label={annCount > 0 ? `${annCount} marcações no PDF` : 'Sem marcações no PDF'}
-                          disabled={annCount === 0}
+                          className={'item-tool' + (note || annCount > 0 ? ' on' : '')}
+                          title={note || annCount > 0 ? 'Ver notas e comentários no painel' : 'Abrir painel para adicionar notas e comentários'}
                           onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
                         >
-                          <Icon name="comment" size={14} />
-                          {annCount > 0 && <span className="item-ico-n">{annCount}</span>}
+                          <Icon name="comment" size={13} /> Comentário{annCount > 0 ? ` (${annCount})` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          className="item-tool"
+                          title="Editar metadados"
+                          onClick={(e) => { e.stopPropagation(); openEditMetadata(it); }}
+                        >
+                          <Icon name="edit" size={13} /> Metadados
+                        </button>
+                        <button
+                          type="button"
+                          className={'item-tool' + ((it.references?.length ?? 0) > 0 ? ' on' : '')}
+                          title={
+                            (it.references?.length ?? 0) > 0
+                              ? `Ver ${it.references!.length} referência(s) extraída(s) do PDF`
+                              : pdf
+                                ? 'Extrair referências do PDF'
+                                : 'Sem PDF para extrair referências'
+                          }
+                          disabled={!pdf && !(it.references?.length ?? 0)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedId(it.id);
+                            if (pdf && !(it.references?.length ?? 0)) void extractRefsFromPdf(it);
+                          }}
+                        >
+                          <Icon name="doclist" size={13} /> Referências{(it.references?.length ?? 0) > 0 ? ` (${it.references!.length})` : ''}
                         </button>
                         {childCount > 0 && (
                           <button
                             type="button"
-                            className={'item-ico item-expand' + (expanded ? ' open' : '')}
+                            className={'item-tool item-expand' + (expanded ? ' open' : '')}
                             title={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
                             aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
                             aria-expanded={expanded}

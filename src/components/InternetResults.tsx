@@ -7,6 +7,8 @@ import { compactAuthors, highlightSegments } from '../lib/onlineSearch';
 import { extractDoisFromText, itemTypeLabel, normalizeDoi } from '../lib/util';
 import { Icon } from './Icon';
 
+const PAGE_SIZE = 20;
+
 interface InternetResultsProps {
   query: string;
   settings: Settings;
@@ -44,7 +46,10 @@ export function InternetResults({
   const [addingDoi, setAddingDoi] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [added, setAdded] = useState<Set<string>>(() => new Set());
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const reqRef = useRef(0);
+  const pageRef = useRef(1);
 
   useEffect(() => {
     if (doi || term.length < 2) {
@@ -53,17 +58,24 @@ export function InternetResults({
       setError('');
       setSettledTerm('');
       setStatus('loading');
+      setHasMore(false);
+      setLoadingMore(false);
       return;
     }
     const req = ++reqRef.current;
+    pageRef.current = 1;
     setStatus('loading');
     setError('');
+    setHasMore(false);
+    setLoadingMore(false);
+    const limit = PAGE_SIZE;
     const t = window.setTimeout(
       () => {
-        searchWorks(term, { mailto: settings.mailto, refLimit: settings.refLimit }, 10)
+        searchWorks(term, { mailto: settings.mailto, refLimit: settings.refLimit }, limit)
           .then((found) => {
             if (req !== reqRef.current) return;
             setResults(found);
+            setHasMore(found.length >= limit);
             setSettledTerm(term);
             setStatus('done');
           })
@@ -99,6 +111,43 @@ export function InternetResults({
       await onAddDois(doi, { fetchPdf: true });
     } finally {
       setAddingDoi(false);
+    }
+  }
+
+  function mergeResults(base: SearchResult[], next: SearchResult[]): SearchResult[] {
+    const seen = new Set(base.map((r) => r.openAlexId || r.doi || r.title));
+    const out = [...base];
+    for (const r of next) {
+      const k = r.openAlexId || r.doi || r.title;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(r);
+      }
+    }
+    return out;
+  }
+
+  async function loadMore() {
+    if (loadingMore || !hasMore) return;
+    const nextPage = pageRef.current + 1;
+    const req = reqRef.current;
+    setLoadingMore(true);
+    try {
+      const found = await searchWorks(
+        term,
+        { mailto: settings.mailto, refLimit: settings.refLimit },
+        PAGE_SIZE,
+        'articles',
+        nextPage,
+      );
+      if (req !== reqRef.current) return;
+      pageRef.current = nextPage;
+      setResults((prev) => mergeResults(prev ?? [], found));
+      setHasMore(found.length >= PAGE_SIZE);
+    } catch {
+      // mantém os resultados já carregados
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -140,7 +189,7 @@ export function InternetResults({
           <header className="lib-net-head">
             <h2>
               <Icon name="globe" size={15} /> Resultados online
-              {list && <em>{list.length}</em>}
+              {list && <em>{list.length}{hasMore ? '+' : ''}</em>}
               {loading && <em>…</em>}
             </h2>
           </header>
@@ -216,6 +265,15 @@ export function InternetResults({
                   </div>
                 );
               })}
+              <div className="lib-net-more">
+                {hasMore ? (
+                  <button type="button" className="btn sm" onClick={() => void loadMore()} disabled={loadingMore}>
+                    {loadingMore ? 'Carregando mais…' : 'Mostrar mais resultados'}
+                  </button>
+                ) : (
+                  <span>Fim dos resultados · OpenAlex · Crossref</span>
+                )}
+              </div>
             </div>
           )}
         </>

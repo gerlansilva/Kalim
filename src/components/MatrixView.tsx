@@ -9,6 +9,8 @@ interface MatrixViewProps {
   onRename: (color: AnnotationColor, name: string) => void;
   /** Abre o PDF do item na página do trecho clicado. */
   onOpenExcerpt: (itemId: string, attachmentId: string, page: number) => void;
+  /** Pasta à qual o fichamento está restrito. */
+  folderName?: string;
 }
 
 function download(name: string, text: string, mime: string) {
@@ -64,7 +66,7 @@ function ColumnName({ name, onSave }: { name: string; onSave: (v: string) => voi
   );
 }
 
-export function MatrixView({ items, categories, onRename, onOpenExcerpt }: MatrixViewProps) {
+export function MatrixView({ items, categories, onRename, onOpenExcerpt, folderName }: MatrixViewProps) {
   const matrix = useMemo(() => buildMatrix(items, categories), [items, categories]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState(false);
@@ -87,11 +89,25 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt }: Matri
     }
   }
 
+  const folderChip = folderName ? (
+    <span className="fx-folder-chip" title={folderName}>
+      <Icon name="folder" size={13} /> {folderName}
+    </span>
+  ) : null;
+
   if (matrix.total === 0) {
     return (
       <div className="fx fx-empty">
+        {folderChip}
         <Icon name="quote" size={28} />
-        <p>Os trechos marcados nos PDFs aparecem aqui.</p>
+        <p>
+          {folderName
+            ? `Nenhum trecho marcado nos PDFs dos artigos da pasta “${folderName}”.`
+            : 'Os trechos marcados nos PDFs aparecem aqui.'}
+        </p>
+        {folderName && (
+          <p className="fx-empty-hint">Marque trechos nos PDFs dos artigos desta pasta para montar o fichamento dela.</p>
+        )}
       </div>
     );
   }
@@ -99,6 +115,7 @@ export function MatrixView({ items, categories, onRename, onOpenExcerpt }: Matri
   return (
     <div className="fx">
       <div className="fx-bar">
+        {folderChip}
         <span className="fx-count">{matrix.rows.length} documentos · {matrix.total} trechos</span>
         <span className="fx-spacer" />
         <button type="button" className="icon-btn" onClick={toggleAll} title={allOpen ? 'Recolher tudo' : 'Expandir tudo'} aria-label={allOpen ? 'Recolher tudo' : 'Expandir tudo'}>

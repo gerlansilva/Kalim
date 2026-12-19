@@ -28,6 +28,9 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [doiText, setDoiText] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const searchPageRef = useRef(1);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [scope, setScope] = useState<SearchScope>('articles');
@@ -192,6 +195,8 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     if (!raw || searching || submitting) return;
     const pasted = analyzePaste(raw);
     setSearchError('');
+    setHasMore(false);
+    setLoadingMore(false);
     if (pasted.kind === 'dois' && pasted.dois.length) {
       setSubmitting(true);
       await onAddDois(pasted.dois.join('\n'), { fetchPdf: fetchOa });
@@ -226,14 +231,46 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     setSearching(true);
     setResults(null);
     setOpenAbstract(null);
+    searchPageRef.current = 1;
+    const limit = 20;
     try {
-      const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, 7, scope);
+      const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, limit, scope);
       setResults(found);
+      setHasMore(found.length >= limit);
       if (!found.length) setSearchError('Nenhum resultado. Tente outro termo, outro filtro ou o DOI.');
     } catch (e) {
       setSearchError(e instanceof Error ? e.message : 'Falha na busca.');
     } finally {
       setSearching(false);
+    }
+  }
+
+  async function loadMoreResults() {
+    const raw = query.trim();
+    if (!raw || searching || loadingMore || !hasMore) return;
+    const nextPage = searchPageRef.current + 1;
+    setLoadingMore(true);
+    try {
+      const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, 20, scope, nextPage);
+      searchPageRef.current = nextPage;
+      setResults((prev) => {
+        const base = prev ?? [];
+        const seen = new Set(base.map((r) => resultKey(r)));
+        const merged = [...base];
+        for (const r of found) {
+          const k = resultKey(r);
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(r);
+          }
+        }
+        return merged;
+      });
+      setHasMore(found.length >= 20);
+    } catch {
+      // mantém os resultados já carregados
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -447,6 +484,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                   setResults(null);
                   setSearchError('');
                   setOpenAbstract(null);
+                  setHasMore(false);
                 }}
               >
                 <option value="articles">Artigos</option>
@@ -510,7 +548,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
             {results && results.length > 0 && (
               <div className="pp-result-list">
                 <div className="pp-result-count">
-                  {results.length} resultado(s) · {scope === 'books' ? 'Livros' : 'Artigos'}
+                  {results.length}{hasMore ? '+' : ''} resultado(s) · {scope === 'books' ? 'Livros' : 'Artigos'}
                 </div>
                 {results.map((r, i) => {
                   const key = resultKey(r);
@@ -572,6 +610,15 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                     </div>
                   );
                 })}
+                <div className="pp-result-more">
+                  {hasMore ? (
+                    <button type="button" className="btn sm" onClick={() => void loadMoreResults()} disabled={loadingMore}>
+                      {loadingMore ? 'Carregando mais…' : 'Mostrar mais resultados'}
+                    </button>
+                  ) : (
+                    <span>Fim dos resultados</span>
+                  )}
+                </div>
               </div>
             )}
           </div>

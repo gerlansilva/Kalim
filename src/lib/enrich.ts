@@ -223,6 +223,7 @@ export async function searchWorks(
   settings: EnrichSettings,
   limit = 7,
   scope: SearchScope = 'articles',
+  page = 1,
 ): Promise<SearchResult[]> {
   const parsed = parseSearchQuery(query);
   const q = parsed.free;
@@ -235,7 +236,7 @@ export async function searchWorks(
   if (parsed.year) filters.push(`publication_year:${parsed.year}`);
   const out: SearchResult[] = [];
   try {
-    const results = await openalexSearch(q, limit, settings.mailto, filters.length ? filters.join(',') : undefined);
+    const results = await openalexSearch(q, limit, settings.mailto, filters.length ? filters.join(',') : undefined, page);
     for (const w of results) {
       out.push({
         openAlexId: openAlexIdOf(w.id) || undefined,
@@ -259,6 +260,7 @@ export async function searchWorks(
       title: parsed.title,
       author: parsed.author,
       year: parsed.year,
+      offset: (Math.max(1, page) - 1) * limit,
     });
     for (const m of results) {
       out.push({

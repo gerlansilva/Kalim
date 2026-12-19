@@ -42,4 +42,37 @@ describe('busca online estilo Paperpile', () => {
     expect(oa).toContain('search=redes');
     expect(decodeURIComponent(oa.replace(/\+/g, ' '))).toContain('filter=type:book,title.search:social networks,raw_author_name.search:silva,publication_year:2021');
   });
+
+  it('pagina resultados: page no OpenAlex e offset no Crossref', async () => {
+    const fetchOa = vi.fn(async (_u: string) =>
+      new Response(
+        JSON.stringify({
+          results: [
+            { id: 'https://openalex.org/W1', title: 'X', publication_year: 2020, authorships: [], open_access: {} },
+          ],
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchOa);
+    const page2 = await searchWorks('redes', { mailto: '', refLimit: 10 }, 20, 'articles', 2);
+    expect(page2).toHaveLength(1);
+    const oaUrl = String(fetchOa.mock.calls[0][0]);
+    expect(oaUrl).toContain('per-page=20');
+    expect(oaUrl).toContain('page=2');
+
+    const fetchCr = vi.fn(async (u: string) => {
+      if (u.includes('api.openalex.org')) return new Response('', { status: 500 });
+      return new Response(
+        JSON.stringify({
+          message: { items: [{ DOI: '10.1/x', title: ['Y'], author: [], type: 'journal-article' }] },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchCr);
+    const viaCrossref = await searchWorks('redes', { mailto: '', refLimit: 10 }, 20, 'articles', 2);
+    expect(viaCrossref).toHaveLength(1);
+    const crUrl = fetchCr.mock.calls.map((c) => String(c[0])).find((u) => u.includes('api.crossref.org')) ?? '';
+    expect(crUrl).toContain('rows=20');
+    expect(crUrl).toContain('offset=20');
+  });
 });

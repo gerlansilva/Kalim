@@ -47,11 +47,12 @@ export async function openalexWorkById(id: string, mailto?: string): Promise<any
   return res.json();
 }
 
-export async function openalexSearch(query: string, perPage = 6, mailto?: string, filter?: string): Promise<any[]> {
+export async function openalexSearch(query: string, perPage = 6, mailto?: string, filter?: string, page = 1): Promise<any[]> {
   const params = new URLSearchParams();
   if (query.trim()) params.set('search', query.trim());
   if (filter) params.set('filter', filter);
   params.set('per-page', String(perPage));
+  if (page > 1) params.set('page', String(page));
   params.set(
     'select',
     'id,doi,title,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,referenced_works_count,biblio,is_retracted',

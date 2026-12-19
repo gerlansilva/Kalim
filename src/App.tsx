@@ -1359,7 +1359,12 @@ export default function App() {
     return sorted;
   }, [library, query, facets, sort, sortDir, folder, tagFilter]);
 
-  const folderCount = (path: string) => library.items.filter((it) => (it.collections ?? []).some((c) => c === path || c.startsWith(path + '/'))).length;
+  const inFolder = (it: Item, path: string) => (it.collections ?? []).some((c) => c === path || c.startsWith(path + '/'));
+  const folderCount = (path: string) => library.items.filter((it) => inFolder(it, path)).length;
+  const matrixItems = useMemo(
+    () => (folder ? library.items.filter((it) => inFolder(it, folder)) : []),
+    [library, folder],
+  );
   const renderFolderNodes = (parent: string): React.ReactNode => {
     const prefix = parent ? parent + '/' : '';
     const kids = new Set<string>();
@@ -1396,7 +1401,12 @@ export default function App() {
               />
             ) : (
               <>
-                <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setNetQuery(''); setCenterTab('library'); setSideOpen(false); }}>
+                <button type="button" className="ftree-name" title={path} onClick={() => {
+                  setFolder(folder === path ? null : path);
+                  setNetQuery('');
+                  if (centerTab !== 'matrix') setCenterTab('library');
+                  setSideOpen(false);
+                }}>
                   <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
                 </button>
                 <button type="button" className="ftree-edit" title="Renomear pasta" aria-label={`Renomear pasta ${name}`} onClick={() => setRenamingFolder(path)}><Icon name="edit" size={12} /></button>
@@ -1924,10 +1934,6 @@ export default function App() {
           <b className="brand-name">Kalim</b>
         </div>
 
-        <button type="button" className="add-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, título, PDF ou arquivo" aria-label="Adicionar">
-          <Icon name="plus" size={17} /> <span>Adicionar</span>
-        </button>
-
         <div className="quick-add" role="group" aria-label="Adicionar de outras formas">
           <button
             type="button"
@@ -2281,7 +2287,6 @@ export default function App() {
               >
                 <Icon name="search" size={16} />
               </button>
-              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, link, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
               <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
@@ -2797,7 +2802,34 @@ export default function App() {
             </>
           )}
           {centerTab === 'matrix' && (
-            <MatrixView items={library.items} categories={library.categories} onRename={(c, n) => void renameCategory(c, n)} onOpenExcerpt={openExcerpt} />
+            folder ? (
+              <MatrixView
+                key={folder}
+                items={matrixItems}
+                folderName={folder}
+                categories={library.categories}
+                onRename={(c, n) => void renameCategory(c, n)}
+                onOpenExcerpt={openExcerpt}
+              />
+            ) : (
+              <div className="fx fx-empty fx-folder-pick">
+                <Icon name="columns" size={28} />
+                <b>Fichamento por pasta</b>
+                <p>Escolha uma pasta para ver os trechos marcados dos artigos dela. Cada pasta tem o seu próprio fichamento.</p>
+                {folders.length > 0 ? (
+                  <div className="fx-folder-list">
+                    {folders.map((f) => (
+                      <button key={f} type="button" className="btn sm" onClick={() => setFolder(f)}>
+                        <Icon name="folder" size={13} /> {f}
+                        <em>{folderCount(f)}</em>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="fx-empty-hint">Crie uma pasta na barra lateral e arraste artigos para ela.</p>
+                )}
+              </div>
+            )
           )}
         </section>
 

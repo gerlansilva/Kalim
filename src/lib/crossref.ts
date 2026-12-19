@@ -23,11 +23,13 @@ export interface CrossrefSearchOptions {
   title?: string;
   author?: string;
   year?: string;
+  offset?: number;
 }
 
 export async function crossrefSearch(query: string, rows = 6, mailto?: string, opts: CrossrefSearchOptions = {}): Promise<any[]> {
   const params = new URLSearchParams();
   params.set('rows', String(rows));
+  if (opts.offset && opts.offset > 0) params.set('offset', String(opts.offset));
   const bib = query.trim() || [opts.title, opts.author, opts.year].filter(Boolean).join(' ') || 'a';
   params.set('query.bibliographic', bib);
   if (opts.title) params.set('query.title', opts.title);

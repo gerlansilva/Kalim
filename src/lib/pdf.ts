@@ -81,20 +81,32 @@ export async function extractPdfInfo(file: File): Promise<PdfInfo> {
   const doc = await loadingTask.promise;
   try {
     const max = Math.min(doc.numPages, 2);
-    const chunks: string[] = [];
-    const lines: PdfLine[] = [];
-    for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i);
-      const content = await page.getTextContent();
-      const items = (content.items as Array<{ str?: string; transform?: number[]; height?: number; width?: number }>) ?? [];
-      if (i <= max) chunks.push(items.map((it) => it.str ?? '').join(' '));
-      const pageWidth = (page.view?.[2] ?? 0) - (page.view?.[0] ?? 0);
-      lines.push(...pageLines(items, i, pageWidth));
+    const chunkByPage = new Map<number, string>();
+    const linesByPage: PdfLine[][] = [];
+    const pages = Array.from({ length: doc.numPages }, (_, k) => k + 1);
+    const metadataPromise = doc.getMetadata().catch(() => null);
+    // Lê as páginas em pequenos lotes paralelos: PDFs longos (e celulares) ficam bem mais rápidos.
+    const BATCH = 4;
+    for (let start = 0; start < pages.length; start += BATCH) {
+      const batch = await Promise.all(
+        pages.slice(start, start + BATCH).map(async (i) => {
+          const page = await doc.getPage(i);
+          const content = await page.getTextContent();
+          const items = (content.items as Array<{ str?: string; transform?: number[]; height?: number; width?: number }>) ?? [];
+          const pageWidth = (page.view?.[2] ?? 0) - (page.view?.[0] ?? 0);
+          return { i, items, pageWidth };
+        }),
+      );
+      for (const { i, items, pageWidth } of batch) {
+        if (i <= max) chunkByPage.set(i, items.map((it) => it.str ?? '').join(' '));
+        linesByPage[i - 1] = pageLines(items, i, pageWidth);
+      }
     }
-    const text = chunks.join('\n');
+    const text = pages.slice(0, max).map((i) => chunkByPage.get(i) || '').join('\n');
+    const lines = linesByPage.flat();
     let title = '';
     try {
-      const meta = await doc.getMetadata();
+      const meta = await metadataPromise;
       title = String((meta as any)?.info?.Title || '').trim();
     } catch {
       title = '';

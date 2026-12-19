@@ -276,6 +276,8 @@ interface ItemDetailProps {
   onFindPdf?: (item: Item) => void;
   /** Lê a lista de referências do PDF anexado. */
   onExtractRefs?: (item: Item) => Promise<void>;
+  /** Leitura de referências em andamento (mostra progresso e evita repetir o clique). */
+  extractingRefs?: boolean;
   onToggleFilter?: (field: string, value: string) => void;
   onResolveMatch?: (item: Item, accept: boolean) => void;
   isFilterActive?: (field: string, value: string) => boolean;
@@ -304,6 +306,7 @@ export function ItemDetail({
   onOpenAddPdf,
   onFindPdf,
   onExtractRefs,
+  extractingRefs = false,
   onToggleFilter,
   isFilterActive,
   onResolveMatch,
@@ -1126,10 +1129,14 @@ export function ItemDetail({
                     type="button"
                     className="btn sm"
                     onClick={() => void handleExtractRefs()}
-                    disabled={busy || saving}
+                    disabled={busy || saving || extractingRefs}
                     title="Ler a lista de referências do PDF anexado"
                   >
-                    <Icon name="doclist" size={14} /> Ler referências do PDF
+                    {extractingRefs ? (
+                      <><span className="meta-mini-spin" /> Lendo referências…</>
+                    ) : (
+                      <><Icon name="doclist" size={14} /> Ler referências do PDF</>
+                    )}
                   </button>
                 </div>
               )}

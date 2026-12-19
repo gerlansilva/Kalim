@@ -172,6 +172,8 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
   const [pdfMenu, setPdfMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const [refsBusyId, setRefsBusyId] = useState<string | null>(null);
+  const refsBusyRef = useRef<string | null>(null);
   const [rowPanel, setRowPanel] = useState<{ id: string; kind: 'abstract' | 'notes' | 'references' } | null>(null);
   useEffect(() => {
     if (!ctxMenu) return;
@@ -1128,12 +1130,22 @@ export default function App() {
 
   const extractRefsFromPdf = useCallback(
     async (item: Item): Promise<void> => {
-      const att = item.attachments.find((a) => Boolean(a.fileId || a.repoPath)) ?? item.attachments[0];
-      if (!att) return;
+      if (refsBusyRef.current === item.id) return;
+      const current = libraryRef.current.items.find((x) => x.id === item.id) ?? item;
+      const att = current.attachments.find((a) => Boolean(a.fileId || a.repoPath)) ?? current.attachments[0];
+      if (!att) {
+        toast('info', 'Este item não tem PDF anexado para extrair referências.');
+        return;
+      }
+      refsBusyRef.current = item.id;
+      setRefsBusyId(item.id);
       toast('info', 'Lendo as referências do PDF…');
       try {
-        const blob = await loadAttachmentBlob(att);
-        const { extractPdfInfo } = await import('./lib/pdf');
+        // Baixa o PDF e carrega o leitor em paralelo: no GitHub, o download é a parte mais lenta.
+        const [blob, { extractPdfInfo }] = await Promise.all([
+          loadAttachmentBlob(att),
+          import('./lib/pdf'),
+        ]);
         const info = await extractPdfInfo(new File([blob], att.name || 'artigo.pdf', { type: 'application/pdf' }));
         const refs = info.parsed?.references ?? [];
         if (!refs.length) {
@@ -1141,13 +1153,18 @@ export default function App() {
           return;
         }
         const pages = info.parsed?.referencePages;
-        await commit((lib) => ({
+        const result = await commit((lib) => ({
           ...lib,
           items: lib.items.map((x) => (x.id === item.id ? { ...x, references: refs, refPages: pages, modified: nowIso() } : x)),
         }));
-        toast('success', `${refs.length} ${refs.length === 1 ? 'referência lida' : 'referências lidas'} do PDF.`);
+        if (result === 'ok') {
+          toast('success', `${refs.length} ${refs.length === 1 ? 'referência lida' : 'referências lidas'} do PDF.`);
+        }
       } catch (e) {
         toast('error', e instanceof Error ? e.message : 'Não consegui ler o PDF.');
+      } finally {
+        refsBusyRef.current = null;
+        setRefsBusyId(null);
       }
     },
     [commit, loadAttachmentBlob, toast],
@@ -2681,7 +2698,11 @@ export default function App() {
                             if (pdf && !(it.references?.length ?? 0)) void extractRefsFromPdf(it);
                           }}
                         >
-                          <Icon name="doclist" size={13} /> Referências{(it.references?.length ?? 0) > 0 ? ` (${it.references!.length})` : ''}
+                          {refsBusyId === it.id ? (
+                            <><span className="meta-mini-spin" /> Lendo referências…</>
+                          ) : (
+                            <><Icon name="doclist" size={13} /> Referências{(it.references?.length ?? 0) > 0 ? ` (${it.references!.length})` : ''}</>
+                          )}
                         </button>
                         {childCount > 0 && (
                           <button
@@ -2758,8 +2779,13 @@ export default function App() {
                                 type="button"
                                 className="row-panel-act"
                                 onClick={(e) => { e.stopPropagation(); void extractRefsFromPdf(it); }}
+                                disabled={refsBusyId === it.id}
                               >
-                                <Icon name="doclist" size={12} /> Ler referências do PDF
+                                {refsBusyId === it.id ? (
+                                  <><span className="meta-mini-spin" /> Lendo referências…</>
+                                ) : (
+                                  <><Icon name="doclist" size={12} /> Ler referências do PDF</>
+                                )}
                               </button>
                             )}
                           </div>
@@ -3119,6 +3145,7 @@ export default function App() {
                     onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(vItem.id); }}
                     onFindPdf={(it) => void findPdfFor(it)}
                     onExtractRefs={extractRefsFromPdf}
+                    extractingRefs={refsBusyId === vItem.id}
                     onToggleFilter={toggleFilter}
                     onResolveMatch={resolveMatch}
                     isFilterActive={isFilterActive}

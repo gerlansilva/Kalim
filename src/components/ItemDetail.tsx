@@ -1047,7 +1047,7 @@ export function ItemDetail({
           </div>
         </details>
 
-        <details className="d-fold" ref={tagsFoldRef} open={tags.length > 0}>
+        <details className="d-fold d-tags" ref={tagsFoldRef} open={tags.length > 0}>
           <summary className="has-add">
             <Icon name="tag" size={14} /> Tags <em className="count">{tags.length}</em>
             <button

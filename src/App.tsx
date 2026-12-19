@@ -2520,6 +2520,8 @@ export default function App() {
                 onChange={(next) => void saveAnnotations(vItem.id, vAtt.id, next)}
                 onExtractRefs={(refs, pg) => addRefsToItem(vItem.id, refs, pg)}
                 initialFind={viewer.find}
+                references={vItem.references}
+                refPages={vItem.refPages}
                 rightPane={
                   <ItemDetail
                     item={vItem}

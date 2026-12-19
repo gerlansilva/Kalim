@@ -2,7 +2,8 @@ import { splitReferences } from '../lib/pdfparse';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { pdfjs } from '../lib/pdfjs';
 import { COLOR_ORDER, categoryNames, type CategoryNames } from '../lib/categories';
-import { flattenOutline, searchPages, type OutlineEntry, type PdfSearchResult } from '../lib/pdfnav';
+import { findCitations, resolveCitation } from '../lib/citelinks';
+import { flattenOutline, foldForSearch, searchPages, type OutlineEntry, type PdfSearchResult } from '../lib/pdfnav';
 import { countryName, formatAuthorFull, formatAuthorsShort, nowIso, uid, uniqueStrings } from '../lib/util';
 import type { Annotation, AnnotationColor, Library, AnnotationRect, AnnotationStyle, Attachment, Item } from '../types';
 import { Icon } from './Icon';
@@ -39,6 +40,9 @@ interface PdfViewerProps {
   onExtractRefs?: (refs: string[], page: number) => number;
   /** Texto de uma referência a destacar na página inicial. */
   initialFind?: string;
+  /** Referências do item e a página de cada uma: citações no texto levam até elas. */
+  references?: string[];
+  refPages?: number[];
   /** Painel da direita (informações do artigo, editáveis). */
   rightPane?: ReactNode;
   onClose: () => void;
@@ -59,9 +63,37 @@ function clamp(v: number, lo: number, hi: number): number {
 
 /** Limpa o texto selecionado: remove hífens de quebra de linha e espaços duplicados. */
 /** Marca na camada de texto os trechos que correspondem a uma referência (busca pelo começo, senão pelo fim). */
+/** Sublinha, na camada de texto, as citações que têm referência correspondente. */
+function linkCitations(layer: HTMLElement, refs: string[]) {
+  if (!refs.length) return;
+  for (const sp of Array.from(layer.querySelectorAll('span'))) {
+    if (sp.children.length || sp.childNodes.length !== 1 || sp.firstChild?.nodeType !== 3) continue;
+    const text = sp.textContent || '';
+    if (!/\d{4}/.test(text)) continue;
+    const found = findCitations(text)
+      .map((c) => ({ ...c, ref: resolveCitation(refs, c.surname, c.year) }))
+      .filter((c) => c.ref >= 0);
+    if (!found.length) continue;
+    const frag = document.createDocumentFragment();
+    let pos = 0;
+    for (const c of found) {
+      if (c.start < pos) continue;
+      if (c.start > pos) frag.append(text.slice(pos, c.start));
+      const a = document.createElement('span');
+      a.className = 'cite-link';
+      a.dataset.ref = String(c.ref);
+      a.textContent = text.slice(c.start, c.end);
+      frag.append(a);
+      pos = c.end;
+    }
+    if (pos < text.length) frag.append(text.slice(pos));
+    sp.replaceChildren(frag);
+  }
+}
+
 function markRef(layer: HTMLElement, ref: string) {
   const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
-  const spans = Array.from(layer.querySelectorAll('span')).filter((e) => e.children.length === 0 && (e.textContent || '').trim());
+  const spans = Array.from(layer.querySelectorAll('span:not(.cite-link)')).filter((e) => Array.from(e.children).every((c) => c.classList.contains('cite-link')) && (e.textContent || '').trim());
   let all = '';
   const starts: number[] = [];
   for (const sp of spans) {
@@ -207,12 +239,14 @@ interface PageViewProps {
   activeId: string | null;
   find?: string;
   popover: ReactNode;
+  refs?: string[];
+  onCite?: (ref: number) => void;
   registerEl: (n: number, el: HTMLDivElement | null) => void;
   onSelect: (sel: PendingSelection | null) => void;
 }
 
 /** Uma página do PDF: canvas + camada de texto + marcações. Só é desenhada perto da área visível. */
-function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId, find, popover, registerEl, onSelect }: PageViewProps) {
+function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId, find, popover, refs, onCite, registerEl, onSelect }: PageViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
@@ -273,6 +307,7 @@ function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId
         textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: layer, viewport });
         await textLayer.render();
         if (cancelled) return;
+        if (refs?.length) linkCitations(layer, refs);
         if (find) markRef(layer, find);
       } catch (e: any) {
         if (cancelled) return;
@@ -294,7 +329,7 @@ function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId
         /* ignora */
       }
     };
-  }, [doc, pageNumber, scale, near, find]);
+  }, [doc, pageNumber, scale, near, find, refs]);
 
   const handleMouseUp = useCallback(() => {
     const layer = layerRef.current;
@@ -360,14 +395,25 @@ function PdfPageView({ doc, pageNumber, scale, base, root, annotations, activeId
           )),
         )}
       </div>
-      <div className="pdf-text-layer textLayer" ref={layerRef} onMouseUp={handleMouseUp} />
+      <div
+        className="pdf-text-layer textLayer"
+        ref={layerRef}
+        onMouseUp={handleMouseUp}
+        onClick={(e) => {
+          const link = (e.target as HTMLElement).closest?.('.cite-link') as HTMLElement | null;
+          if (!link || !onCite) return;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) return;
+          onCite(Number(link.dataset.ref));
+        }}
+      />
       {popover}
       {err && <p className="pdf-page-error">{err}</p>}
     </div>
   );
 }
 
-export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, rightPane, onClose }: PdfViewerProps) {
+export function PdfViewer({ item, attachment, annotations, categories, initialPage, loadBlob, onChange, onExtractRefs, initialFind, references, refPages, rightPane, onClose }: PdfViewerProps) {
   const [doc, setDoc] = useState<any | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(1);
@@ -552,6 +598,31 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   }, [base.w, base.h, stageW]);
 
   const scale = fitMode ? fitScale : zoom;
+
+  const [flash, setFlash] = useState<{ page: number; text: string } | null>(null);
+  const refList = references ?? [];
+  /** Clique numa citação do texto: vai até a referência na lista do artigo. */
+  const goToReference = useCallback(
+    async (i: number) => {
+      const text = refList[i];
+      if (!text || !doc) return;
+      let page = refPages?.[i] || 0;
+      if (!page) {
+        const probe = foldForSearch(text).replace(/\s+/g, ' ').slice(0, 40);
+        for (let n = doc.numPages; n >= 1 && !page; n--) {
+          const tc = await (await doc.getPage(n)).getTextContent();
+          if (foldForSearch(tc.items.map((it: any) => it.str).join(' ')).replace(/\s+/g, ' ').includes(probe)) page = n;
+        }
+      }
+      if (!page) return;
+      setFlash({ page, text });
+      setPageNum(page);
+      setPageInput(String(page));
+      scrollToPage(page);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc, refList, refPages],
+  );
 
   /** Rola até uma página (e, se dado, até uma altura relativa dentro dela). */
   const scrollToPage = useCallback((n: number, yFrac = 0) => {
@@ -1030,7 +1101,9 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
                   root={stageEl}
                   annotations={annotations.filter((a) => a.page === n)}
                   activeId={activeId}
-                  find={initialFind && n === (initialPage ?? 1) ? initialFind : undefined}
+                  find={flash && flash.page === n ? flash.text : initialFind && n === (initialPage ?? 1) ? initialFind : undefined}
+                  refs={references}
+                  onCite={(i) => void goToReference(i)}
                   registerEl={registerEl}
                   onSelect={setPending}
                   popover={

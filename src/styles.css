@@ -4506,3 +4506,12 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .doc-tab.active { background: #e8f0ff !important; color: var(--cite-blue); }
 .detail .d-title { font-size: 17px; line-height: 1.35; font-weight: 600; }
 
+
+/* leitor: painel direito só com informações e referências; metadados como etiquetas editáveis */
+.detail.embedded .d-attachments, .detail.embedded .d-tags { display: none; }
+.detail.embedded .d-info .form-grid .input { background: #eef2f8; border-radius: 999px; padding: 5px 12px; }
+.detail.embedded .d-info .form-grid textarea.input { border-radius: 14px; }
+.detail.embedded .d-info .form-grid .input:hover { background: #e6ecf5; }
+.detail.embedded .d-info .form-grid .input:focus { background: #fff; border-color: #9db8e8; }
+.pdf-text-layer .cite-link { color: transparent; cursor: pointer; border-bottom: 1.5px solid rgba(0, 82, 204, 0.55); background: rgba(0, 82, 204, 0.06); border-radius: 2px; }
+.pdf-text-layer .cite-link:hover { background: rgba(0, 82, 204, 0.18); }

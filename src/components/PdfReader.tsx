@@ -654,6 +654,77 @@ interface NoteEditState {
   initial: string;
 }
 
+/** Cartão de comentário na margem direita, alinhado ao trecho marcado. */
+function CommentCard({
+  ann, top, active, editing, menuOpen, names, onActivate, onEdit, onMenu, onUpdate, onDelete,
+}: {
+  ann: Annotation;
+  top: number;
+  active: boolean;
+  editing: boolean;
+  menuOpen: boolean;
+  names: CategoryNames;
+  onActivate: () => void;
+  onEdit: (on: boolean) => void;
+  onMenu: (on: boolean) => void;
+  onUpdate: (patch: Partial<Annotation>) => void;
+  onDelete: () => void;
+}) {
+  const [text, setText] = useState(ann.note ?? '');
+  useEffect(() => setText(ann.note ?? ''), [ann.note, editing]);
+  const commit = () => {
+    const t = text.trim();
+    if (t !== (ann.note ?? '').trim()) onUpdate({ note: t || undefined });
+    onEdit(false);
+  };
+  return (
+    <div
+      className={'pv-card pv-c-' + ann.color + (active ? ' active' : '')}
+      style={{ top }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => { e.stopPropagation(); onActivate(); }}
+    >
+      {editing ? (
+        <textarea
+          className="pv-card-input"
+          autoFocus
+          rows={3}
+          value={text}
+          placeholder="Adicionar comentário"
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { setText(ann.note ?? ''); onEdit(false); }
+            else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
+          }}
+        />
+      ) : (
+        <button type="button" className={'pv-card-text' + (ann.note ? '' : ' empty')} onClick={() => onEdit(true)}>
+          {ann.note || 'Adicionar comentário'}
+        </button>
+      )}
+      <button type="button" className="pv-card-more" aria-label="Mais opções" title="Mais opções" onClick={(e) => { e.stopPropagation(); onMenu(!menuOpen); }}>
+        <span aria-hidden="true">⋮</span>
+      </button>
+      {menuOpen && (
+        <div className="pv-card-menu" role="menu">
+          {COLORS.map((c) => (
+            <button key={c.id} type="button" role="menuitem" className="pv-card-opt" onClick={() => { onUpdate({ color: c.id }); onMenu(false); }}>
+              <span className="pv-card-sw" style={{ background: c.soft }}>{ann.color === c.id ? '✓' : ''}</span>
+              <span>{names[c.id]}</span>
+            </button>
+          ))}
+          <div className="pv-card-sep" />
+          <button type="button" role="menuitem" className="pv-card-opt danger" onClick={onDelete}>
+            <Icon name="trash" size={14} /> <span>Remover</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface PageViewProps {
   doc: any;
   pageNumber: number;
@@ -676,6 +747,8 @@ interface PageViewProps {
   onUpdate: (id: string, patch: Partial<Annotation>) => void;
   onDelete: (id: string) => void;
   onActivate: (id: string | null) => void;
+  showComments: boolean;
+  names: CategoryNames;
 }
 
 /** Uma página do PDF: canvas + camada de texto + marcações + anotações vetoriais. Só é desenhada perto da área visível. */
@@ -701,6 +774,8 @@ function PdfPageView({
   onUpdate,
   onDelete,
   onActivate,
+  showComments,
+  names,
 }: PageViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -711,6 +786,8 @@ function PdfPageView({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [textEdit, setTextEdit] = useState<TextEditState | null>(null);
   const [noteEdit, setNoteEdit] = useState<NoteEditState | null>(null);
+  const [cardEditId, setCardEditId] = useState<string | null>(null);
+  const [cardMenuId, setCardMenuId] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     registerEl(pageNumber, wrapRef.current);
@@ -1018,7 +1095,21 @@ function PdfPageView({
   const markups = annotations.filter((a) => annotationKind(a) === 'markup');
   const textBoxes = annotations.filter((a) => annotationKind(a) === 'text');
   const notePins = annotations.filter((a) => annotationKind(a) === 'note');
-  const balloons = annotations.filter((a) => annotationKind(a) !== 'note' && (a.note ?? '').trim().length > 0);
+  const balloons = annotations.filter((a) => annotationKind(a) !== 'note' && annotationKind(a) !== 'markup' && (a.note ?? '').trim().length > 0);
+  const cards = useMemo(() => {
+    if (!showComments || !size) return [] as Array<{ ann: Annotation; top: number }>;
+    const list = annotations
+      .filter((a) => annotationKind(a) === 'markup' && a.rects[0])
+      .sort((a, b) => a.rects[0].y - b.rects[0].y);
+    let floor = 0;
+    return list.map((ann) => {
+      const note = (ann.note ?? '').trim();
+      const h = cardEditId === ann.id ? 128 : 52 + Math.max(0, Math.ceil(note.length / 30) - 1) * 19;
+      const top = Math.max(ann.rects[0].y * size.h - 4, floor);
+      floor = top + h + 8;
+      return { ann, top };
+    });
+  }, [annotations, showComments, size, cardEditId]);
 
   return (
     <div
@@ -1166,6 +1257,22 @@ function PdfPageView({
             </button>
           );
         })}
+        {cards.map(({ ann, top }) => (
+          <CommentCard
+            key={'card-' + ann.id}
+            ann={ann}
+            top={top}
+            active={activeId === ann.id}
+            editing={cardEditId === ann.id}
+            menuOpen={cardMenuId === ann.id}
+            names={names}
+            onActivate={() => onActivate(ann.id)}
+            onEdit={(on) => { setCardEditId(on ? ann.id : null); setCardMenuId(null); }}
+            onMenu={(on) => setCardMenuId(on ? ann.id : null)}
+            onUpdate={(patch) => onUpdate(ann.id, patch)}
+            onDelete={() => { setCardMenuId(null); onDelete(ann.id); }}
+          />
+        ))}
         {noteEdit && (
           <div className="pv-note-anchor" style={{ left: `${noteEdit.x * 100}%`, top: `${noteEdit.y * 100}%` }}>
             <div
@@ -1246,6 +1353,15 @@ export function PdfViewer({
   const [zoomMode, setZoomMode] = useState<'width' | 'page' | 'custom'>('width');
   const [zoom, setZoom] = useState(1);
   const [stageW, setStageW] = useState(0);
+  const [showComments, setShowComments] = useState<boolean>(() => {
+    try { return localStorage.getItem('kalim_show_comments') !== '0'; } catch { return true; }
+  });
+  const toggleComments = useCallback(() => {
+    setShowComments((v) => {
+      try { localStorage.setItem('kalim_show_comments', v ? '0' : '1'); } catch { /* ignora */ }
+      return !v;
+    });
+  }, []);
   const [stageH, setStageH] = useState(0);
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -1404,12 +1520,12 @@ export function PdfViewer({
   const fitWidth = useMemo(() => {
     if (!base.w || !stageW) return 1;
     // 76px de folga: 18px de padding de cada lado + o balão de comentário (32px) na margem direita.
-    return clamp((stageW - 76) / base.w, MIN_SCALE, 2.5);
-  }, [base.w, stageW]);
+    return clamp((stageW - 76 - (showComments ? 270 : 0)) / base.w, MIN_SCALE, 2.5);
+  }, [base.w, stageW, showComments]);
   const fitPage = useMemo(() => {
     if (!base.w || !base.h || !stageW || !stageH) return 1;
-    return clamp(Math.min((stageW - 76) / base.w, (stageH - 36) / base.h), MIN_SCALE, 2.5);
-  }, [base.w, base.h, stageW, stageH]);
+    return clamp(Math.min((stageW - 76 - (showComments ? 270 : 0)) / base.w, (stageH - 36) / base.h), MIN_SCALE, 2.5);
+  }, [base.w, base.h, stageW, stageH, showComments]);
   const scale = zoomMode === 'width' ? fitWidth : zoomMode === 'page' ? fitPage : zoom;
 
   /** Rola até uma página (e, se dado, até uma altura relativa dentro dela). */
@@ -2283,6 +2399,10 @@ export function PdfViewer({
         </aside>
 
         <div className="pdf-stage-wrap">
+          <button type="button" className={'pv-comments-toggle' + (showComments ? ' on' : '')} onClick={toggleComments} title={showComments ? 'Ocultar comentários' : 'Mostrar comentários'} aria-label={showComments ? 'Ocultar comentários' : 'Mostrar comentários'} aria-pressed={showComments}>
+            <Icon name="comment" size={16} />
+            {!showComments && <span className="pv-strike" aria-hidden="true" />}
+          </button>
           <div className="pdf-stage" ref={setStage} onScroll={onStageScroll}>
             {loading && (
               <div className="pdf-status"><span className="spinner dark" /> Carregando PDF…</div>
@@ -2295,7 +2415,7 @@ export function PdfViewer({
               </div>
             )}
             {doc && !error && (
-              <div className="pdf-page-scroll">
+              <div className={'pdf-page-scroll' + (showComments ? ' with-comments' : '')}>
                 {Array.from({ length: numPages }, (_, k) => k + 1).map((n) => (
                   <PdfPageView
                     key={n}
@@ -2319,6 +2439,8 @@ export function PdfViewer({
                     onUpdate={updateAnnotation}
                     onDelete={deleteAnnotation}
                     onActivate={activate}
+                    showComments={showComments}
+                    names={names}
                     popover={
                       pending && pending.page === n ? (
                         <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">

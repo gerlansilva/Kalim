@@ -6722,3 +6722,33 @@ body { background: #f3f6f9; color: var(--cite-text); }
   .meta-author-fields { grid-template-columns: minmax(0, 1fr); }
   .am-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- Cartões de comentário na margem do PDF ---- */
+.pdf-page-scroll.with-comments { padding-right: 290px !important; }
+.pv-card {
+  --vcs: color-mix(in srgb, var(--vc) 30%, #fff);
+  position: absolute; left: calc(100% + 18px); width: 232px; box-sizing: border-box; z-index: 8;
+  pointer-events: auto; background: var(--vcs); border-radius: 10px; border-top: 3px solid var(--vc);
+  padding: 9px 30px 9px 12px; min-height: 40px; text-align: left; white-space: normal;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14); transition: box-shadow 0.12s;
+}
+.pv-card::before {
+  content: ''; position: absolute; left: -7px; top: 12px; border: 7px solid transparent;
+  border-left: 0; border-right-color: var(--vcs);
+}
+.pv-card.active { box-shadow: 0 0 0 2px var(--vc), 0 4px 12px rgba(16, 24, 40, 0.16); }
+.pv-card-text { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; font-size: 13px; line-height: 1.4; color: #1f2933; cursor: text; word-break: break-word; }
+.pv-card-text.empty { color: rgba(31, 41, 51, 0.45); }
+.pv-card-input { width: 100%; box-sizing: border-box; border: 0; outline: 0; resize: none; background: rgba(255, 255, 255, 0.6); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; line-height: 1.4; color: #1f2933; }
+.pv-card-more { position: absolute; top: 5px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: rgba(31, 41, 51, 0.6); font-size: 17px; line-height: 1; cursor: pointer; }
+.pv-card-more:hover { background: rgba(255, 255, 255, 0.6); }
+.pv-card-menu { position: absolute; z-index: 12; top: 34px; right: 4px; width: 176px; background: #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.22); padding: 6px; }
+.pv-card-opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; color: #1f2933; cursor: pointer; text-align: left; }
+.pv-card-opt:hover { background: #f3f4f6; }
+.pv-card-opt.danger { color: #b42318; }
+.pv-card-sw { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; font-size: 13px; color: #1f2933; }
+.pv-card-sep { height: 1px; background: #e5e7eb; margin: 4px 2px; }
+.pdf-stage-wrap { position: relative; }
+.pv-comments-toggle { position: absolute; top: 10px; right: 18px; z-index: 30; width: 34px; height: 34px; border: 0; border-radius: 50%; background: #fff; color: #6b7280; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 1px 4px rgba(16, 24, 40, 0.2); }
+.pv-comments-toggle.on { color: var(--accent); }
+.pv-strike { position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(-45deg); border-radius: 2px; }

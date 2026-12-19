@@ -6771,3 +6771,10 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .meta-tag button { flex: none; }
 .pv-card-text { max-height: 190px; overflow: hidden; }
 .pv-card-input { max-height: 320px; }
+
+/* ordem como no Paperpile: trecho, página, comentário */
+.pdf-viewer .ann-card .ann-excerpt { order: 0; }
+.pdf-viewer .ann-card .ann-meta { order: 1; }
+.pdf-viewer .ann-card .ann-note-preview { order: 2; }
+.pdf-viewer .ann-card .ann-edit { order: 3; }
+.pdf-viewer .ann-card .ann-colors { order: 4; }

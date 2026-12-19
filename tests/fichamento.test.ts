@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FICHA_EIXOS,
   cleanDocFicha,
+  extractedReferences,
   fichaDoDoc,
   fichaEixos,
   fichamentoToMarkdown,
+  filterReferences,
   setDocFicha,
   setFolderEixos,
   setFolderSintese,
@@ -98,6 +100,26 @@ describe('fichamento vinculado à pasta', () => {
     });
     const semCampos = setFolderEixos({ docs: { c: { campos: { Antigo: 'x' } } } }, []);
     expect(semCampos.docs).toBeUndefined();
+  });
+
+  it('reúne as referências extraídas sem duplicar e busca sem diferenciar acentos ou maiúsculas', () => {
+    const refs = extractedReferences({
+      references: ['ZUPIC, Ivan; ČATER, Tomaž. Bibliometric methods. 2015.', 'ARIA, Massimo. bibliometrix. 2017.'],
+      pdfReferences: ['  zupic, ivan; čater, tomaž. bibliometric methods. 2015. ', 'DONTHU, Naveen. How to conduct. 2021.'],
+      referencedWorks: ['W2111047564'],
+    });
+    expect(refs).toEqual([
+      'ZUPIC, Ivan; ČATER, Tomaž. Bibliometric methods. 2015.',
+      'ARIA, Massimo. bibliometrix. 2017.',
+      'DONTHU, Naveen. How to conduct. 2021.',
+      'W2111047564',
+    ]);
+    expect(filterReferences(refs, 'zupic cater')).toEqual(['ZUPIC, Ivan; ČATER, Tomaž. Bibliometric methods. 2015.']);
+    expect(filterReferences(refs, 'bibliometrix')[0]).toContain('ARIA');
+    expect(filterReferences(refs, '')).toHaveLength(4);
+    expect(filterReferences(refs, 'inexistente')).toEqual([]);
+    expect(filterReferences(refs, 'a', 2)).toHaveLength(2);
+    expect(extractedReferences({ references: [], pdfReferences: [], referencedWorks: [] })).toEqual([]);
   });
 
   it('exporta a ficha da pasta em Markdown com síntese, decisão, eixos, memorandos e trechos', () => {

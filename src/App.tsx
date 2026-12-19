@@ -2511,6 +2511,8 @@ export default function App() {
               onRename={(c, n) => void renameCategory(c, n)}
               onOpenExcerpt={openExcerpt}
               onFichamento={(updater) => updateFichamento(folder, updater)}
+              onExtractRefs={(it) => void extractRefsFromPdf(it)}
+              extractingRefsId={refsBusyId}
             />
           ) : (
           <>

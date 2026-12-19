@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   AnnotationColor,
   FichamentoDecision,
@@ -12,9 +12,11 @@ import {
   DECISAO_LABELS,
   FUNCOES_CITACAO,
   cleanDocFicha,
+  extractedReferences,
   fichaDoDoc,
   fichaEixos,
   fichamentoToMarkdown,
+  filterReferences,
   setDocFicha,
   setFolderEixos,
   setFolderSintese,
@@ -34,6 +36,10 @@ interface MatrixViewProps {
   fichamento?: FolderFichamento;
   /** Atualiza o fichamento da pasta (salvo em library.json). */
   onFichamento: (updater: (current: FolderFichamento) => FolderFichamento) => void;
+  /** Lê as referências do PDF do item (para a busca nos memorandos). */
+  onExtractRefs?: (item: Item) => void;
+  /** Item cujas referências estão sendo lidas agora. */
+  extractingRefsId?: string | null;
 }
 
 function download(name: string, text: string, mime: string) {
@@ -193,14 +199,151 @@ function nextMemo(memos: FichamentoMemo[] | undefined): FichamentoMemo[] {
   return [...(memos ?? []), { funcao: FUNCOES_CITACAO[0], texto: '' }];
 }
 
+function RefCombobox({
+  value,
+  references,
+  canExtract,
+  extracting,
+  onChange,
+  onSelect,
+  onCommit,
+  onExtract,
+}: {
+  value: string;
+  references: string[];
+  canExtract: boolean;
+  extracting: boolean;
+  onChange: (value: string) => void;
+  onSelect: (ref: string) => void;
+  onCommit: () => void;
+  onExtract?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const hasRefs = references.length > 0;
+  const exact = value.trim().length > 0 && references.includes(value.trim());
+  const suggestions = useMemo(() => {
+    if (exact) {
+      const current = value.trim();
+      return [current, ...references.filter((r) => r !== current)].slice(0, 8);
+    }
+    return filterReferences(references, value, 8);
+  }, [references, value, exact]);
+
+  useEffect(() => {
+    setActive(0);
+  }, [value, open]);
+
+  const choose = (ref: string) => {
+    setOpen(false);
+    onSelect(ref);
+  };
+
+  return (
+    <div className="fch-ref-wrap">
+      <input
+        className="fch-input fch-memo-ref"
+        placeholder={hasRefs ? 'Buscar nas referências extraídas…' : 'Obra/referência citada (opcional)'}
+        aria-label="Obra ou referência citada"
+        role="combobox"
+        aria-expanded={open && hasRefs}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        autoComplete="off"
+        value={value}
+        onFocus={() => {
+          if (hasRefs) setOpen(true);
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (hasRefs) setOpen(true);
+        }}
+        onBlur={() => {
+          setOpen(false);
+          onCommit();
+        }}
+        onKeyDown={(e) => {
+          if (!hasRefs) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setOpen(true);
+            setActive((i) => Math.min(i + 1, Math.max(suggestions.length - 1, 0)));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setOpen(true);
+            setActive((i) => Math.max(i - 1, 0));
+          } else if (e.key === 'Enter') {
+            if (open && suggestions.length) {
+              e.preventDefault();
+              choose(suggestions[Math.min(active, suggestions.length - 1)]);
+            }
+          } else if (e.key === 'Escape') {
+            setOpen(false);
+          }
+        }}
+      />
+      {open && hasRefs && (
+        <div className="fch-ref-pop" role="listbox" id={listId} aria-label="Referências extraídas">
+          <div className="fch-ref-pop-head">
+            <span>Referências extraídas do PDF</span>
+            <em>{references.length}</em>
+          </div>
+          {suggestions.length ? (
+            suggestions.map((ref, i) => (
+              <button
+                key={ref}
+                type="button"
+                role="option"
+                aria-selected={i === active}
+                className={'fch-ref-opt' + (i === active ? ' on' : '')}
+                onPointerDown={(e) => e.preventDefault()}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(ref)}
+              >
+                {ref}
+              </button>
+            ))
+          ) : (
+            <div className="fch-ref-none">Nenhuma referência extraída corresponde à busca.</div>
+          )}
+        </div>
+      )}
+      {!hasRefs && canExtract && onExtract && (
+        <button
+          type="button"
+          className="fch-ref-extract"
+          onClick={onExtract}
+          disabled={extracting}
+          title="Ler as referências do PDF deste documento"
+        >
+          {extracting ? (
+            <><span className="meta-mini-spin" /> Lendo referências…</>
+          ) : (
+            <><Icon name="doclist" size={12} /> Ler referências do PDF</>
+          )}
+        </button>
+      )}
+      {!hasRefs && !canExtract && <span className="fch-ref-hint">Nenhuma referência extraída deste documento.</span>}
+    </div>
+  );
+}
+
 function DocFicha({
+  item,
   doc,
   eixos,
   onSave,
+  onExtractRefs,
+  extractingRefs,
 }: {
+  item: Item;
   doc: FolderDocFicha;
   eixos: string[];
   onSave: (doc: FolderDocFicha) => void;
+  onExtractRefs?: (item: Item) => void;
+  extractingRefs: boolean;
 }) {
   const [draft, setDraft] = useState<FolderDocFicha>(() => ({
     ...doc,
@@ -256,6 +399,8 @@ function DocFicha({
 
   const decisao: FichamentoDecision = draft.decisao ?? 'pendente';
   const memos = draft.memorandos ?? [];
+  const references = useMemo(() => extractedReferences(item), [item]);
+  const canExtract = item.attachments.length > 0;
 
   return (
     <div className="fch-doc-grid">
@@ -338,13 +483,15 @@ function DocFicha({
                       <option key={f} value={f}>{f}</option>
                     ))}
                   </select>
-                  <input
-                    className="fch-input fch-memo-ref"
-                    placeholder="Obra/referência citada (opcional)"
-                    aria-label="Obra ou referência citada"
+                  <RefCombobox
                     value={memo.ref ?? ''}
-                    onChange={(e) => setMemo(index, { ref: e.target.value })}
-                    onBlur={() => save(draftRef.current)}
+                    references={references}
+                    canExtract={canExtract}
+                    extracting={extractingRefs}
+                    onChange={(value) => setMemo(index, { ref: value })}
+                    onSelect={(ref) => setMemo(index, { ref }, true)}
+                    onCommit={() => save(draftRef.current)}
+                    onExtract={onExtractRefs ? () => onExtractRefs(item) : undefined}
                   />
                   <input
                     className="fch-input"
@@ -393,6 +540,8 @@ export function MatrixView({
   folderName,
   fichamento,
   onFichamento,
+  onExtractRefs,
+  extractingRefsId,
 }: MatrixViewProps) {
   const matrix = useMemo(() => buildMatrix(items, categories), [items, categories]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -587,7 +736,14 @@ export function MatrixView({
                     <tr className="fch-row">
                       <td colSpan={matrix.columns.length + 2}>
                         <div className="fch-doc">
-                          <DocFicha doc={doc} eixos={eixos} onSave={(next) => saveDoc(row.item.id, next)} />
+                          <DocFicha
+                            item={row.item}
+                            doc={doc}
+                            eixos={eixos}
+                            onSave={(next) => saveDoc(row.item.id, next)}
+                            onExtractRefs={onExtractRefs}
+                            extractingRefs={extractingRefsId === row.item.id}
+                          />
                         </div>
                       </td>
                     </tr>

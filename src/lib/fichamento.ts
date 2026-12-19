@@ -136,6 +136,40 @@ export function updateFolderFichamento(
   };
 }
 
+/** Referências disponíveis para busca: extraídas do PDF, referências do item e obras referenciadas. */
+export function extractedReferences(item: Pick<Item, 'references' | 'pdfReferences' | 'referencedWorks'>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const lists = [item.references, item.pdfReferences, item.referencedWorks];
+  for (const list of lists) {
+    for (const raw of list ?? []) {
+      const value = String(raw ?? '').trim();
+      if (!value) continue;
+      const key = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+/** Busca nas referências extraídas, sem diferenciar maiúsculas nem acentos; mantém a ordem original. */
+export function filterReferences(references: string[], query: string, limit = 8): string[] {
+  const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+  const q = norm(query).trim();
+  if (!q) return references.slice(0, limit);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const scored: Array<{ ref: string; index: number; score: number }> = [];
+  references.forEach((ref, index) => {
+    const n = norm(ref);
+    if (!tokens.every((t) => n.includes(t))) return;
+    scored.push({ ref, index, score: n.startsWith(q) ? 0 : 1 });
+  });
+  scored.sort((a, b) => a.score - b.score || a.index - b.index);
+  return scored.slice(0, limit).map((x) => x.ref);
+}
+
 function mdClean(s: string): string {
   return String(s ?? '').replace(/\r?\n/g, ' ').trim();
 }

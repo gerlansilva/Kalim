@@ -270,6 +270,8 @@ interface ItemDetailProps {
   onDelete: (item: Item) => void;
   onRemoveAttachment: (item: Item, attachment: Attachment) => void;
   onOpenAttachment: (item: Item, attachment: Attachment, page?: number, find?: string) => void;
+  /** Abre o formulário completo de metadados (estilo “Edit metadata” do Paperpile). */
+  onEditMetadata?: (item: Item) => void;
   onOpenAddPdf: () => void;
   onFindPdf?: (item: Item) => void;
   /** Lê a lista de referências do PDF anexado. */
@@ -298,6 +300,7 @@ export function ItemDetail({
   onDelete,
   onRemoveAttachment,
   onOpenAttachment,
+  onEditMetadata,
   onOpenAddPdf,
   onFindPdf,
   onExtractRefs,
@@ -687,6 +690,18 @@ export function ItemDetail({
               RIS
             </button>
           </div>
+          {onEditMetadata && (
+            <div className="d-edit-row">
+              <button
+                type="button"
+                className="btn sm d-edit-meta"
+                onClick={() => onEditMetadata(buildFinalFrom(draft, authorsText, kwText, tagsText))}
+                title="Abrir formulário completo de metadados (tipo, título, autores, periódico, DOI, tags…)"
+              >
+                <Icon name="edit" size={12} /> Editar metadados
+              </button>
+            </div>
+          )}
 
         </header>
 

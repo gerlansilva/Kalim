@@ -18,9 +18,11 @@ interface AddModalProps {
   onAddSearchResult: (r: SearchResult) => Promise<void>;
   onAddPdfs: (files: File[]) => Promise<void>;
   onImportItems: (items: Item[]) => Promise<void>;
+  /** Fecha o modal de adição e abre o formulário de metadados em branco (estilo “Create new” do Paperpile). */
+  onCreateManual: () => void;
 }
 
-export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDois, onAddSearchResult, onAddPdfs, onImportItems }: AddModalProps) {
+export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDois, onAddSearchResult, onAddPdfs, onImportItems, onCreateManual }: AddModalProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [doiText, setDoiText] = useState('');
   const [query, setQuery] = useState('');
@@ -242,25 +244,29 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="modal-head">
           <div>
             <h2>Adicionar à biblioteca</h2>
+            <p className="modal-sub">Envie PDFs, cole DOI/link/BibTeX, busque online ou preencha os metadados manualmente.</p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar">
             <Icon name="x" />
           </button>
         </div>
 
-        <div className="tabs">
+        <div className="tabs add-tabs">
           {(
             [
-              ['doi', 'Colar referência'],
-              ['title', 'Título'],
-              ['pdf', 'PDF'],
-              ['import', 'Importar Zotero'],
+              ['doi', 'Colar'],
+              ['title', 'Buscar online'],
+              ['pdf', 'Enviar PDFs'],
+              ['import', 'Importar arquivo'],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
             <button key={id} className={'tab' + (tab === id ? ' active' : '')} onClick={() => setTab(id)}>
               {label}
             </button>
           ))}
+          <button type="button" className="tab tab-manual" onClick={onCreateManual} title="Criar referência em branco e preencher os metadados manualmente (N)">
+            <Icon name="edit" size={12} /> Criar manualmente
+          </button>
         </div>
 
         {tab === 'doi' && (
@@ -422,7 +428,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
             >
               <Icon name="file" size={26} />
               <b>Arraste PDFs ou clique para escolher</b>
-              <span>O DOI é lido automaticamente; o item é enriquecido.</span>
+              <span>Um ou vários arquivos: o DOI e o título são lidos do PDF e os metadados são completados.</span>
             </div>
             <input
               ref={pdfInput}
@@ -474,7 +480,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
             <div className="dropzone sm" onClick={() => importInput.current?.click()} role="button" tabIndex={0}>
               <Icon name="folder" size={22} />
               <b>Escolher arquivo .bib, .ris ou .json</b>
-              <span>Zotero, Mendeley, Litmaps.</span>
+              <span>Bibliotecas do Zotero, Mendeley, EndNote ou Litmaps.</span>
             </div>
             <input
               ref={importInput}

@@ -4,6 +4,7 @@ import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings }
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
 import { HomeView } from './components/HomeView';
+import { MetadataModal, blankItem } from './components/MetadataModal';
 import { EmptyArt } from './components/EmptyArt';
 import { Icon } from './components/Icon';
 import { ItemDetail } from './components/ItemDetail';
@@ -145,6 +146,8 @@ export default function App() {
   const busyRef = useRef(false);
 
   const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'connect' | null>(null);
+  const [metaModal, setMetaModal] = useState<{ item: Item; mode: 'edit' | 'create' } | null>(null);
+  const [newTagOpen, setNewTagOpen] = useState(false);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
   const [centerTab, setCenterTab] = useState<'home' | 'library' | 'matrix'>('home');
@@ -1417,8 +1420,19 @@ export default function App() {
 
   const topTags = useMemo(() => {
     const map = new Map<string, number>();
-    for (const it of library.items) for (const t of it.tags ?? []) map.set(t, (map.get(t) ?? 0) + 1);
+    for (const it of library.items) for (const t of it.tags ?? []) {
+      if (!t || t === IMPORTANT_TAG) continue;
+      map.set(t, (map.get(t) ?? 0) + 1);
+    }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  }, [library]);
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of library.items) for (const t of it.tags ?? []) {
+      if (t && t !== IMPORTANT_TAG) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [library]);
 
   const matrixStats = useMemo(() => buildMatrix(library.items, library.categories), [library]);
@@ -1584,6 +1598,113 @@ export default function App() {
     setModal('add');
   }, []);
 
+  /* --------------------- metadados no estilo “Edit metadata” --------------------- */
+
+  const openEditMetadata = useCallback((item: Item) => {
+    setCtxMenu(null);
+    setMetaModal({ item, mode: 'edit' });
+  }, []);
+
+  const openCreateManual = useCallback(() => {
+    setNewTagOpen(false);
+    setModal(null);
+    setMetaModal({ item: blankItem(), mode: 'create' });
+  }, []);
+
+  const fetchMetadataForModal = useCallback(
+    async (draft: Item): Promise<Item | null> => {
+      try {
+        const enriched = await enrichItem({ ...draft, id: draft.id || 'rascunho' }, enrichSettings());
+        toast('success', 'Metadados encontrados. Revise os campos e salve.');
+        return enriched;
+      } catch (e) {
+        toast('error', e instanceof Error ? e.message : 'Não foi possível buscar os metadados.');
+        return null;
+      }
+    },
+    [enrichSettings, toast],
+  );
+
+  const createManualItem = useCallback(
+    async (draft: Item): Promise<boolean> => {
+      const now = nowIso();
+      const base: Item = {
+        ...draft,
+        id: uid(),
+        title: draft.title.trim() || draft.doi || 'Sem título',
+        tags: uniqueStrings(draft.tags ?? []),
+        attachments: [],
+        annotations: [],
+        readingStatus: draft.readingStatus ?? 'toRead',
+        created: now,
+        modified: now,
+      };
+      if (findDuplicate(libraryRef.current.items, base)) {
+        toast('info', 'Já existe um item parecido na biblioteca.');
+        return false;
+      }
+      const result = await commit((lib) => ({ ...lib, items: [...lib.items, base] }));
+      if (result === 'conflict') {
+        toast('info', 'Resolva o conflito para adicionar a referência.');
+        return false;
+      }
+      if (result !== 'ok') return false;
+      setSelectedId(base.id);
+      setCenterTab('library');
+      setSideOpen(false);
+      toast('success', 'Referência adicionada à biblioteca.');
+      return true;
+    },
+    [commit, toast],
+  );
+
+  const saveFromMetaModal = useCallback(
+    async (draft: Item): Promise<boolean> => {
+      if (!metaModal) return false;
+      if (metaModal.mode === 'create') return createManualItem(draft);
+      const ok = await saveItem({
+        ...draft,
+        id: metaModal.item.id,
+        created: metaModal.item.created,
+        attachments: metaModal.item.attachments,
+        annotations: metaModal.item.annotations,
+        readingStatus: metaModal.item.readingStatus,
+        review: metaModal.item.review,
+      });
+      if (ok) {
+        setReloadNonce((n) => n + 1);
+        toast('success', 'Metadados salvos.');
+      }
+      return ok;
+    },
+    [metaModal, createManualItem, saveItem, toast],
+  );
+
+  /** Cria uma tag já no item aberto (ou avisa que é preciso abrir um item). */
+  const addTagFromSidebar = useCallback(
+    async (raw: string) => {
+      const tag = raw.trim().replace(/^#+/, '').replace(/[;,\n]+/g, ' ').trim();
+      if (!tag) return;
+      const target = selectedItem;
+      if (!target) {
+        toast('info', 'Abra um item para aplicar a tag.');
+        return;
+      }
+      if ((target.tags ?? []).includes(tag)) {
+        toast('info', `Este item já tem a tag “${tag}”.`);
+        return;
+      }
+      const result = await commit((lib) => ({
+        ...lib,
+        items: lib.items.map((it) =>
+          it.id === target.id ? { ...it, tags: [...(it.tags ?? []), tag], modified: nowIso() } : it,
+        ),
+      }));
+      if (result === 'ok') toast('success', `Tag “${tag}” aplicada.`);
+    },
+    [commit, selectedItem, toast],
+  );
+
   const findPdfFor = useCallback(
     async (item: Item) => {
       toast('info', 'Procurando o PDF…');
@@ -1646,7 +1767,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (viewer || modal) return;
+      if (viewer || modal || metaModal) return;
       const t = e.target as HTMLElement | null;
       const typing = Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable));
       if (e.key === 'Escape') {
@@ -1679,6 +1800,11 @@ export default function App() {
           e.preventDefault();
           openAdd('doi');
         }
+      } else if (e.key === 'n' || e.key === 'N') {
+        if (ready && !busy) {
+          e.preventDefault();
+          openCreateManual();
+        }
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setFiltersOpen((v) => !v);
@@ -1694,6 +1820,7 @@ export default function App() {
   }, [
     viewer,
     modal,
+    metaModal,
     centerTab,
     selectedIds,
     filtersOpen,
@@ -1706,6 +1833,7 @@ export default function App() {
     library.items.length,
     clearSelection,
     openAdd,
+    openCreateManual,
     openExport,
   ]);
 
@@ -1952,16 +2080,49 @@ export default function App() {
               </div>
             </div>
 
-            {topTags.length > 0 && (
             <div className="side-group">
-              <h3>Tags</h3>
+              <div className="side-head">
+                <h3>Tags</h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={selectedItem ? 'Nova tag no item aberto' : 'Nova tag'}
+                  aria-label="Nova tag"
+                  onClick={() => setNewTagOpen(true)}
+                >
+                  <Icon name="plus" size={14} />
+                </button>
+              </div>
+              {newTagOpen && (
+                <input
+                  autoFocus
+                  className="ftree-input"
+                  placeholder="Nova tag"
+                  aria-label="Nome da nova tag"
+                  onBlur={() => setNewTagOpen(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setNewTagOpen(false);
+                      return;
+                    }
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const input = e.target as HTMLInputElement;
+                      const value = input.value;
+                      input.value = '';
+                      setNewTagOpen(false);
+                      void addTagFromSidebar(value);
+                    }
+                  }}
+                />
+              )}
               {topTags.length > 0 ? (
                 <div className="tag-list">
                   {topTags.map(([tag, n]) => (
                     <button
                       key={tag}
                       type="button"
-                      className={'tag-row' + (tagFilter === tag ? ' on' : '')}
+                      className={'tag-row tag-c' + tagColorIndex(tag) + (tagFilter === tag ? ' on' : '')}
                       onClick={() => {
                         setTagFilter(tagFilter === tag ? null : tag);
                         setCenterTab('library');
@@ -1969,14 +2130,15 @@ export default function App() {
                       }}
                       title={`Filtrar por “${tag}”`}
                     >
-                      <span><i className={'tag-dot tag-c' + tagColorIndex(tag)} /> #{tag}</span>
+                      <span><i className="tag-dot" /> {tag}</span>
                       <em>{n}</em>
                     </button>
                   ))}
                 </div>
-              ) : null}
+              ) : (
+                <p className="side-empty-hint">Use + para criar uma tag no item aberto.</p>
+              )}
             </div>
-            )}
           </div>
 
           <div className="side-account">
@@ -2221,6 +2383,7 @@ export default function App() {
               const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
               const note = (it.notes ?? '').trim();
               const isImportant = (it.tags ?? []).includes(IMPORTANT_TAG);
+              const rowTags = (it.tags ?? []).filter((t) => t && t !== IMPORTANT_TAG);
               const childCount = it.attachments.length + (note ? 1 : 0);
               const expanded = expandedIds.has(it.id);
               return (
@@ -2291,12 +2454,50 @@ export default function App() {
                           </button>
                         </span>
                       </div>
+                      {it.authors.length > 0 && (
+                        <div className="item-authors" title={it.authors.map((a) => a.family || a.name).join(', ')}>
+                          {formatAuthorsShort(it.authors, 3)}
+                        </div>
+                      )}
                       <div className="item-meta">
-                        {it.authors.length > 0 && <span className="meta-authors">{formatAuthorsShort(it.authors, 3)}</span>}
                         {it.source && <span className="meta-source" title={it.source}>{it.source}</span>}
                         {it.year != null && <span className="meta-year">{it.year}</span>}
                         <span className="meta-type">{itemTypeLabel(it.itemType)}</span>
                       </div>
+                      {rowTags.length > 0 && (
+                        <div className="item-labels">
+                          {rowTags.slice(0, 4).map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              className={'row-tag tag-c' + tagColorIndex(t)}
+                              title={`Filtrar por “${t}”`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearAllFilters();
+                                setTagFilter(t);
+                                setCenterTab('library');
+                                setSideOpen(false);
+                              }}
+                            >
+                              <i className="tag-dot" /> {t}
+                            </button>
+                          ))}
+                          {rowTags.length > 4 && <span className="row-tag-more">+{rowTags.length - 4}</span>}
+                          {note && (
+                            <span className="row-note" title="Este item tem notas no painel">
+                              <Icon name="paste" size={11} /> Nota
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {rowTags.length === 0 && note && (
+                        <div className="item-labels">
+                          <span className="row-note" title="Este item tem notas no painel">
+                            <Icon name="paste" size={11} /> Nota
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   {expanded && childCount > 0 && (
@@ -2350,6 +2551,7 @@ export default function App() {
           onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
           onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
           onOpenAttachment={openAttachment}
+          onEditMetadata={openEditMetadata}
           onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(selectedId); }}
           onFindPdf={(it) => void findPdfFor(it)}
           onExtractRefs={extractRefsFromPdf}
@@ -2497,6 +2699,20 @@ export default function App() {
           onAddSearchResult={addSearchResult}
           onAddPdfs={addPdfs}
           onImportItems={importItems}
+          onCreateManual={openCreateManual}
+        />
+      )}
+      {metaModal && (
+        <MetadataModal
+          key={(metaModal.item.id || 'nova') + ':' + metaModal.mode}
+          item={metaModal.item}
+          mode={metaModal.mode}
+          allTags={allTags}
+          onClose={() => setMetaModal(null)}
+          onSave={saveFromMetaModal}
+          onFetchMetadata={fetchMetadataForModal}
+          onOpenAttachment={metaModal.mode === 'edit' ? openAttachment : undefined}
+          onToast={toast}
         />
       )}
       {modal === 'export' && (
@@ -2599,6 +2815,7 @@ export default function App() {
                     onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
                     onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
                     onOpenAttachment={openAttachment}
+                    onEditMetadata={openEditMetadata}
                     onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(vItem.id); }}
                     onFindPdf={(it) => void findPdfFor(it)}
                     onExtractRefs={extractRefsFromPdf}
@@ -2622,6 +2839,7 @@ export default function App() {
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu" onClick={(e) => e.stopPropagation()}>
             {pdf && <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); openAttachment(it, pdf); }}><Icon name="file" size={14} /> Abrir PDF</button>}
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void findPdfFor(it); }}><Icon name="download" size={14} /> Buscar PDF</button>
+            <button type="button" role="menuitem" onClick={() => openEditMetadata(it)}><Icon name="edit" size={14} /> Editar metadados</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void handleSingleEnrich(it); }}><Icon name="search" size={14} /> {it.enrichedAt ? 'Atualizar metadados' : 'Buscar metadados'}</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); toggleImportant(it); }}><Icon name="star" size={14} /> Importante</button>
             {folders.length > 0 && (

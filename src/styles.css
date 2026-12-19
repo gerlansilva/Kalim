@@ -6780,3 +6780,5 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .pdf-viewer .ann-card .ann-colors { order: 4; }
 .pv-card.active { z-index: 5; }
 .pv-card.menu-open { z-index: 20; }
+.pv-card-input { background: transparent; border-radius: 0; padding: 0; min-height: 64px; box-shadow: none; }
+.pv-card-input::placeholder { color: rgba(31, 41, 51, 0.45); }

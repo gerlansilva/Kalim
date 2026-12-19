@@ -30,7 +30,12 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
   const searchPageRef = useRef(1);
+  const searchTokRef = useRef(0);
+  const searchQueryRef = useRef('');
+  const searchScopeRef = useRef<SearchScope>('articles');
+  const searchSentinelRef = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [scope, setScope] = useState<SearchScope>('articles');
@@ -197,6 +202,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     setSearchError('');
     setHasMore(false);
     setLoadingMore(false);
+    setMoreError(false);
     if (pasted.kind === 'dois' && pasted.dois.length) {
       setSubmitting(true);
       await onAddDois(pasted.dois.join('\n'), { fetchPdf: fetchOa });
@@ -231,27 +237,42 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     setSearching(true);
     setResults(null);
     setOpenAbstract(null);
+    const tok = ++searchTokRef.current;
     searchPageRef.current = 1;
+    searchQueryRef.current = raw;
+    searchScopeRef.current = scope;
+    setMoreError(false);
     const limit = 20;
     try {
       const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, limit, scope);
+      if (tok !== searchTokRef.current) return;
       setResults(found);
       setHasMore(found.length >= limit);
       if (!found.length) setSearchError('Nenhum resultado. Tente outro termo, outro filtro ou o DOI.');
     } catch (e) {
+      if (tok !== searchTokRef.current) return;
       setSearchError(e instanceof Error ? e.message : 'Falha na busca.');
     } finally {
-      setSearching(false);
+      if (tok === searchTokRef.current) setSearching(false);
     }
   }
 
   async function loadMoreResults() {
-    const raw = query.trim();
+    const raw = searchQueryRef.current;
     if (!raw || searching || loadingMore || !hasMore) return;
     const nextPage = searchPageRef.current + 1;
+    const tok = searchTokRef.current;
     setLoadingMore(true);
+    setMoreError(false);
     try {
-      const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, 20, scope, nextPage);
+      const found = await searchWorks(
+        raw,
+        { mailto: settings.mailto, refLimit: settings.refLimit },
+        20,
+        searchScopeRef.current,
+        nextPage,
+      );
+      if (tok !== searchTokRef.current) return;
       searchPageRef.current = nextPage;
       setResults((prev) => {
         const base = prev ?? [];
@@ -268,11 +289,26 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
       });
       setHasMore(found.length >= 20);
     } catch {
-      // mantém os resultados já carregados
+      if (tok !== searchTokRef.current) return;
+      setMoreError(true);
     } finally {
       setLoadingMore(false);
     }
   }
+
+  /** Ao rolar a lista de resultados, a próxima página é buscada automaticamente. */
+  useEffect(() => {
+    const node = searchSentinelRef.current;
+    if (tab !== 'title' || !node || !results || results.length === 0 || !hasMore || loadingMore || searching || moreError) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMoreResults();
+      },
+      { root: node.closest('.pp-result-list'), rootMargin: '220px 0px' },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [tab, results, hasMore, loadingMore, searching, moreError]);
 
   async function toggleAbstract(r: SearchResult) {
     const key = resultKey(r);
@@ -610,12 +646,16 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                     </div>
                   );
                 })}
-                <div className="pp-result-more">
-                  {hasMore ? (
-                    <button type="button" className="btn sm" onClick={() => void loadMoreResults()} disabled={loadingMore}>
-                      {loadingMore ? 'Carregando mais…' : 'Mostrar mais resultados'}
+                <div className="pp-result-more" ref={searchSentinelRef} aria-live="polite">
+                  {loadingMore ? (
+                    <span className="pp-more-loading">
+                      <span className="meta-mini-spin" /> Carregando mais resultados…
+                    </span>
+                  ) : moreError ? (
+                    <button type="button" className="btn sm" onClick={() => { setMoreError(false); void loadMoreResults(); }}>
+                      Não foi possível carregar mais · Tentar de novo
                     </button>
-                  ) : (
+                  ) : hasMore ? null : (
                     <span>Fim dos resultados</span>
                   )}
                 </div>

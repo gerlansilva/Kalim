@@ -48,8 +48,10 @@ export function InternetResults({
   const [added, setAdded] = useState<Set<string>>(() => new Set());
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
   const reqRef = useRef(0);
   const pageRef = useRef(1);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (doi || term.length < 2) {
@@ -60,6 +62,7 @@ export function InternetResults({
       setStatus('loading');
       setHasMore(false);
       setLoadingMore(false);
+      setMoreError(false);
       return;
     }
     const req = ++reqRef.current;
@@ -68,6 +71,7 @@ export function InternetResults({
     setError('');
     setHasMore(false);
     setLoadingMore(false);
+    setMoreError(false);
     const limit = PAGE_SIZE;
     const t = window.setTimeout(
       () => {
@@ -104,6 +108,22 @@ export function InternetResults({
   const loading = !doi && !shortTerm && !fresh;
   const list = !doi && !shortTerm && fresh && status === 'done' ? results : null;
 
+  const loadMoreRef = useRef<() => Promise<void>>(async () => {});
+
+  /** A próxima página entra sozinha ao chegar perto do fim da lista. */
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !list || list.length === 0 || !hasMore || loadingMore || moreError) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMoreRef.current();
+      },
+      { rootMargin: '300px 0px' },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [list, hasMore, loadingMore, moreError]);
+
   async function addDoi() {
     if (!doi || addingDoi) return;
     setAddingDoi(true);
@@ -132,6 +152,7 @@ export function InternetResults({
     const nextPage = pageRef.current + 1;
     const req = reqRef.current;
     setLoadingMore(true);
+    setMoreError(false);
     try {
       const found = await searchWorks(
         term,
@@ -145,11 +166,13 @@ export function InternetResults({
       setResults((prev) => mergeResults(prev ?? [], found));
       setHasMore(found.length >= PAGE_SIZE);
     } catch {
-      // mantém os resultados já carregados
+      if (req !== reqRef.current) return;
+      setMoreError(true);
     } finally {
       setLoadingMore(false);
     }
   }
+  loadMoreRef.current = loadMore;
 
   async function addResult(r: SearchResult, key: string) {
     if (adding != null) return;
@@ -265,12 +288,16 @@ export function InternetResults({
                   </div>
                 );
               })}
-              <div className="lib-net-more">
-                {hasMore ? (
-                  <button type="button" className="btn sm" onClick={() => void loadMore()} disabled={loadingMore}>
-                    {loadingMore ? 'Carregando mais…' : 'Mostrar mais resultados'}
+              <div className="lib-net-more" ref={sentinelRef} aria-live="polite">
+                {loadingMore ? (
+                  <span className="lib-net-more-loading">
+                    <span className="lib-net-spin" aria-hidden="true" /> Carregando mais resultados…
+                  </span>
+                ) : moreError ? (
+                  <button type="button" className="btn sm" onClick={() => { setMoreError(false); void loadMore(); }}>
+                    Não foi possível carregar mais · Tentar de novo
                   </button>
-                ) : (
+                ) : hasMore ? null : (
                   <span>Fim dos resultados · OpenAlex · Crossref</span>
                 )}
               </div>

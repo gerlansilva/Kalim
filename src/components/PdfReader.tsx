@@ -702,7 +702,10 @@ function CommentCard({
         <textarea
           className="pv-card-input"
           autoFocus
-          rows={4}
+          rows={3}
+          ref={(el) => {
+            if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+          }}
           value={text}
           placeholder="Adicionar comentário"
           onChange={(e) => setText(e.target.value)}

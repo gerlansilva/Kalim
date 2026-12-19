@@ -6770,7 +6770,7 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .meta-tag .meta-tag-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-tag button { flex: none; }
 .pv-card-text { max-height: 190px; overflow: hidden; }
-.pv-card-input { max-height: 320px; }
+.pv-card-input { max-height: none; overflow: hidden; }
 
 /* ordem como no Paperpile: trecho, página, comentário */
 .pdf-viewer .ann-card .ann-excerpt { order: 0; }

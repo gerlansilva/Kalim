@@ -6206,3 +6206,67 @@ body { background: #f3f6f9; color: var(--cite-text); }
   .meta-mfoot-actions { width: 100%; justify-content: flex-end; }
   .meta-cite { margin-top: 10px; }
 }
+
+/* ===== Ajuste final: biblioteca mais próxima do Paperpile, mantendo nossos recursos ===== */
+
+/* botão Adicionar: branco com contorno e “+” verde, como o Add do Paperpile */
+.add-btn {
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px 0 12px;
+  border: 1px solid #d3dbe6;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2937;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.add-btn svg { color: #16a34a; }
+.add-btn:hover:not(:disabled) { background: #f5f8fc; border-color: #b9c7da; }
+.add-btn:disabled { opacity: 0.55; }
+
+/* barra lateral: seção “Minha biblioteca” como MY LIBRARY */
+.side-head-plain { padding: 0 2px 6px 4px; margin-bottom: 0; }
+.side-head-plain h3 { margin: 0; }
+
+/* linhas da lista: tipografia e espaçamento do Paperpile */
+.item-list .item-row { padding: 14px 18px 13px 12px; }
+.item-title-row .c-title-text { font-size: 15px; line-height: 1.32; }
+.item-row:hover .item-title-row .c-title-text,
+.item-row.selected .item-title-row .c-title-text { color: var(--cite-title); }
+.item-authors { font-size: 13px; color: #344054; }
+.item-list .item-meta { font-size: 13px; }
+.item-list .item-row .pdf-pill.row-pdf {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid #cfd7e3;
+  border-radius: 4px;
+  color: #5b6b82;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+.item-list .item-row .pdf-pill.row-pdf svg { display: none; }
+
+/* rótulos (tags): caixinha branca contornada com ponto colorido, como as labels do Paperpile */
+.row-tag,
+.side-group .tag-list .tag-row {
+  border: 1px solid #d3dbe6;
+  border-radius: 5px;
+  background: #fff;
+  color: #344054;
+  font-weight: 500;
+}
+.row-tag:hover,
+.side-group .tag-list .tag-row:hover { background: #f5f8fc; border-color: #b9c9df; filter: none; }
+.side-group .tag-list .tag-row em { opacity: 1; color: #8a97a8; }
+.side-group .tag-list .tag-row.on { background: #f2f7ff; border-color: transparent; box-shadow: 0 0 0 2px var(--cite-blue); }
+.row-tag .tag-dot,
+.side-group .tag-list .tag-row .tag-dot { margin-right: 4px; }
+
+@media (max-width: 760px) {
+  .item-list .item-row { padding: 12px 10px 11px 8px; }
+  .item-title-row .c-title-text { font-size: 14px; }
+  .item-authors, .item-list .item-meta { font-size: 12.5px; }
+  .add-btn { padding: 0 12px 0 10px; }
+}

@@ -1928,7 +1928,8 @@ export default function App() {
                 setQuery(e.target.value);
                 if (centerTab === 'home') setCenterTab('library');
               }}
-              placeholder="Buscar na biblioteca… autor:, ano:, is:pdf, &quot;frase&quot;"
+              placeholder="Buscar na biblioteca"
+              title='Buscar por título, autor, ano… use autor:, ano:, is:pdf, tag:, "frase" e -excluir'
               aria-label="Buscar na biblioteca"
             />
             {query ? (
@@ -2009,6 +2010,9 @@ export default function App() {
 
           <div className="side-scroll">
             <div className="side-group">
+              <div className="side-head side-head-plain">
+                <h3>Minha biblioteca</h3>
+              </div>
               <nav className="side-nav" aria-label="Biblioteca">
                 <button
                   type="button"

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseArticle, splitReferences } from '../src/lib/pdfparse';
+import { isReferenceHeading, normalizePdfText, parseArticle, splitReferences } from '../src/lib/pdfparse';
 
 const L = (text: string, size = 10, page = 1, y = 0) => ({ text, size, page, y });
 
@@ -60,6 +60,43 @@ describe('artigo de evento', () => {
     const r = parseArticle(lines);
     expect(r.references).toHaveLength(3);
     expect(r.references[1]).toMatch(/^DE SOUZA/);
+  });
+  it('reconhece títulos de referências com acentos quebrados e letras espaçadas (LaTeX/InDesign)', () => {
+    expect(isReferenceHeading('Referˆ encias')).toBe(true);
+    expect(isReferenceHeading('7. REFERÊNCIAS BIBLIOGRÁFICAS')).toBe(true);
+    expect(isReferenceHeading('R E F E R E N C I A S')).toBe(true);
+    expect(isReferenceHeading('Bibliografía consultada')).toBe(true);
+    expect(isReferenceHeading('Referências ........ 45')).toBe(false);
+    expect(isReferenceHeading('veja as referências do estudo')).toBe(false);
+  });
+  it('corrige acentos separados das letras e mantém o espaço entre palavras', () => {
+    expect(normalizePdfText('An´ alise Bibliom´ etrica')).toBe('Análise Bibliométrica');
+    expect(normalizePdfText('Referˆ encias')).toBe('Referências');
+    expect(normalizePdfText('colaborac ¸ ˜ ao')).toBe('colaboração');
+    expect(normalizePdfText('cient´ ` ıficas')).toBe('científicas');
+    expect(normalizePdfText('da ´ area')).toBe('da área');
+  });
+  it('lê referências de PDF com acentos quebrados, autor–ano corporativo e URL sem ponto final', () => {
+    const R = (text: string, page: number) => ({ text, size: 12, page, y: 0 });
+    const lines = [
+      R('Com Quem Colaboras?', 1),
+      R('Referˆ encias', 11),
+      R('Bordin, A. S., Gonc ¸alves, A. L., and Todesco, J. L. (2014). An´ alise da colaborac ¸ ˜ ao', 11),
+      R('cient´ ıfica. Perspectivas em Ciˆ encia da Informac ¸ ˜ ao , 19:37–52.', 11),
+      R('CESC (2024). Comiss˜ ao especial em sistemas colaborativos. Acesso em: 10 fev. 2025.', 11),
+      R('Melo Ribeiro, H. C. (2017). Bibliometria: quinze anos de an´ alise. Biblios , (69):1–20.', 12),
+      R('Universidade Federal do Rio Grande. (2024). N´ ucleo de Educac ¸ ˜ ao Estat´ ıstica.', 12),
+      R('https://imef.furg.br/nee', 12),
+      R('Zawacki-Richter, O., Kerres, M., & McGreal, R. (2020). Systematic Reviews in Educational Research. Springer.', 12),
+    ];
+    const r = parseArticle(lines);
+    expect(r.references).toHaveLength(5);
+    expect(r.references[0]).toContain('Análise da colaboração científica');
+    expect(r.references[1]).toMatch(/^CESC \(2024\)/);
+    expect(r.references[2]).toMatch(/^Melo Ribeiro, H\. C\./);
+    expect(r.references[3]).toContain('https://imef.furg.br/nee');
+    expect(r.references[4]).toMatch(/^Zawacki-Richter/);
+    expect(r.referencePages).toEqual([11, 11, 12, 12, 12]);
   });
   it('separa palavras-chave coladas ao resumo', () => {
     const lines = [

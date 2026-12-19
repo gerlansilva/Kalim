@@ -7,14 +7,14 @@ export interface FindPdfResult {
   page?: string;
 }
 
-async function fetchPdf(url: string, name: string, ms = 20000): Promise<File | null> {
+export async function fetchPdfFile(url: string, name: string, ms = 20000): Promise<File | null> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(url, { signal: ctl.signal, redirect: 'follow' });
     if (!r.ok) return null;
     const blob = await r.blob();
-    if (blob.size < 2000) return null;
+    if (blob.size < 200) return null;
     const head = new TextDecoder('latin1').decode(await blob.slice(0, 5).arrayBuffer());
     if (!head.startsWith('%PDF')) return null;
     return new File([blob], name, { type: 'application/pdf' });
@@ -26,7 +26,7 @@ async function fetchPdf(url: string, name: string, ms = 20000): Promise<File | n
 }
 
 /** Procura uma cópia aberta do artigo (OpenAlex já gravado, depois Unpaywall) e tenta baixar. */
-export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, mailto = ''): Promise<FindPdfResult> {
+export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'> & { url?: string }, mailto = ''): Promise<FindPdfResult> {
   const name = (item.title || 'artigo').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 80) + '.pdf';
   const pdfs: string[] = [];
   const pages: string[] = [];
@@ -36,7 +36,14 @@ export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, 
   add(pdfs, item.openAccess?.pdfUrl);
   add(pages, item.openAccess?.url);
   const doi = (item.doi || '').trim();
-  if (doi) {
+  // arXiv costuma ser a única cópia aberta de preprints e permite baixar o PDF direto no navegador.
+  const arxiv = /^10\.48550\/arxiv\.(.+)$/i.exec(doi) || /arxiv\.org\/(?:abs|pdf)\/([^?#]+)/i.exec(item.url || '');
+  if (arxiv) {
+    const id = arxiv[1].replace(/^arxiv\./i, '').replace(/\.pdf$/i, '');
+    add(pdfs, `https://arxiv.org/pdf/${id}`);
+    add(pages, `https://arxiv.org/abs/${id}`);
+  }
+  if (doi && !arxiv) {
     try {
       const email = mailto.trim() || 'kalim@users.noreply.github.com';
       const r = await fetch(`https://api.unpaywall.org/v2/${encodeURIComponent(doi)}?email=${encodeURIComponent(email)}`);
@@ -51,7 +58,7 @@ export async function findPdf(item: Pick<Item, 'doi' | 'title' | 'openAccess'>, 
     }
   }
   for (const u of pdfs) {
-    const file = await fetchPdf(u, name);
+    const file = await fetchPdfFile(u, name);
     if (file) return { file };
   }
   // Não deu para baixar daqui (muitos sites não permitem): devolve onde abrir.

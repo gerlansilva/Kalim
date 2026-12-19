@@ -384,6 +384,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState('1');
   const [sideTab, setSideTab] = useState<'annotations' | 'outline' | 'search'>('annotations');
+  const [mobileSide, setMobileSide] = useState(false);
   const [outline, setOutline] = useState<OutlineEntry[] | null>(null);
   const [outlineError, setOutlineError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -448,6 +449,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
     setFitMode(true);
     setActiveId(null);
     setSideTab('annotations');
+    setMobileSide(false);
     setOutline(null);
     setOutlineError('');
     setSearchResult(null);
@@ -782,6 +784,16 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
             <button className="btn sm" onClick={() => changeZoom(1)} disabled={!doc} title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
             <button className={'btn sm' + (fitMode ? ' active' : '')} onClick={() => setFitMode(true)} disabled={!doc} title="Ajustar à tela">Ajustar</button>
           </div>
+          <button
+            type="button"
+            className={'btn sm pdf-side-toggle' + (mobileSide ? ' active' : '')}
+            onClick={() => setMobileSide((v) => !v)}
+            title="Marcações, sumário e busca"
+            aria-label="Painéis do PDF"
+            aria-expanded={mobileSide}
+          >
+            <Icon name="list" size={14} /> Painéis
+          </button>
           {attachment.webViewLink && (
             <a className="btn sm" href={attachment.webViewLink} target="_blank" rel="noreferrer" title="Abrir no GitHub">
               <Icon name="external" size={13} /> GitHub
@@ -794,7 +806,8 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
       </header>
 
       <div className="pdf-body">
-        <aside className="pdf-side pdf-left">
+        {mobileSide && <div className="pdf-side-scrim" onClick={() => setMobileSide(false)} aria-hidden="true" />}
+        <aside className={'pdf-side pdf-left' + (mobileSide ? ' open' : '')}>
           <div className="pdf-tabs" role="tablist" aria-label="Painéis do leitor">
             <button
               type="button"
@@ -837,7 +850,7 @@ export function PdfViewer({ item, attachment, annotations, categories, initialPa
               {sortedAnnotations.length === 0 ? (
                 <div className="pdf-pane-empty">
                   <Icon name="quote" size={20} />
-                  
+                  <p>Selecione um trecho no PDF para destacar, anotar ou adicionar como referência.</p>
                 </div>
               ) : (
                 <div className="ann-list">

@@ -1,6 +1,15 @@
 import type { Author, Item } from '../types';
 import { exportBibTeX } from './bibtex';
-import { authorFamily, authorGiven, citationKeyBase, cleanText, formatDoiUrl } from './util';
+import { exportRIS } from './ris';
+import {
+  authorFamily,
+  authorGiven,
+  citationKeyBase,
+  cleanText,
+  formatAuthorFull,
+  formatDoiUrl,
+  initialsOf,
+} from './util';
 
 /** Chave de citação estável do item (ex.: zupic2015bibliometric). */
 export function citationKeyFor(item: Item): string {
@@ -91,4 +100,282 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/* --------------------- Estilos de citação (cópia rápida) --------------------- */
+
+export type CitationStyle = 'abnt' | 'apa' | 'mla' | 'harvard' | 'vancouver' | 'chicago';
+
+export const CITATION_STYLES: Array<{ id: CitationStyle; label: string }> = [
+  { id: 'abnt', label: 'ABNT' },
+  { id: 'apa', label: 'APA' },
+  { id: 'mla', label: 'MLA' },
+  { id: 'harvard', label: 'Harvard' },
+  { id: 'vancouver', label: 'Vancouver' },
+  { id: 'chicago', label: 'Chicago' },
+];
+
+const ARTICLE_TYPES = new Set(['journalArticle', 'conferencePaper', 'bookSection']);
+
+function fam(a: Author): string {
+  return authorFamily(a) || a.name || '';
+}
+
+function giv(a: Author): string {
+  return authorGiven(a);
+}
+
+function fullName(a: Author): string {
+  const f = fam(a);
+  const g = giv(a);
+  return g ? `${g} ${f}` : f;
+}
+
+function apaAuthor(a: Author): string {
+  const f = fam(a);
+  const i = initialsOf(giv(a));
+  if (f && i) return `${f}, ${i}`;
+  return f || a.name || '';
+}
+
+function vancouverAuthor(a: Author): string {
+  const f = fam(a);
+  const i = initialsOf(giv(a)).replace(/[.\s]/g, '');
+  if (f && i) return `${f} ${i}`;
+  return f || a.name || '';
+}
+
+function apaAuthors(authors: Author[]): string {
+  const list = authors.map(apaAuthor).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]}, & ${list[1]}`;
+  if (list.length > 20) return `${list.slice(0, 19).join(', ')}, … ${list[list.length - 1]}`;
+  return `${list.slice(0, -1).join(', ')}, & ${list[list.length - 1]}`;
+}
+
+function mlaAuthors(authors: Author[]): string {
+  const list = authors.filter((a) => fam(a));
+  if (!list.length) return '';
+  const first = formatAuthorFull(list[0]);
+  if (list.length === 1) return first;
+  if (list.length === 2) return `${first}, and ${fullName(list[1])}`;
+  return `${first}, et al.`;
+}
+
+function harvardAuthors(authors: Author[]): string {
+  const list = authors.map(apaAuthor).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  if (list.length === 3) return `${list[0]}, ${list[1]} and ${list[2]}`;
+  return `${list[0]} et al.`;
+}
+
+function vancouverAuthors(authors: Author[]): string {
+  const list = authors.map(vancouverAuthor).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length > 6) return `${list.slice(0, 6).join(', ')}, et al.`;
+  return list.join(', ');
+}
+
+function chicagoAuthors(authors: Author[]): string {
+  const list = authors.filter((a) => fam(a));
+  if (!list.length) return '';
+  const first = formatAuthorFull(list[0]);
+  const rest = list.slice(1).map(fullName);
+  if (list.length === 1) return first;
+  if (list.length === 2) return `${first}, and ${rest[0]}`;
+  if (list.length <= 3) return `${first}, ${rest.slice(0, -1).join(', ')}, and ${rest[rest.length - 1]}`;
+  if (list.length <= 10) return `${first}, ${rest.slice(0, -1).join(', ')}, and ${rest[rest.length - 1]}`;
+  return `${first}, ${rest.slice(0, 6).join(', ')}, et al.`;
+}
+
+function doiLink(item: Item): string {
+  return item.doi ? formatDoiUrl(item.doi) : '';
+}
+
+function pagesDash(pages?: string): string {
+  return cleanText(pages).replace(/\s*[-–—]\s*/g, '–');
+}
+
+function isArticle(item: Item): boolean {
+  return ARTICLE_TYPES.has(item.itemType);
+}
+
+/** Container/publisher: para artigos é o periódico/anais/livro; para livros/teses, a editora/instituição. */
+function container(item: Item): string {
+  return cleanText(item.source || (isArticle(item) ? item.publisher || '' : ''));
+}
+
+function publisher(item: Item): string {
+  return cleanText(item.publisher || item.source || '');
+}
+
+/** Referência em APA 7 (texto puro). */
+export function apaCitation(item: Item): string {
+  const authors = apaAuthors(item.authors ?? []);
+  const year = item.year != null ? String(item.year) : 'n.d.';
+  const title = endSentence(item.title || '');
+  const parts: string[] = [];
+  if (authors) parts.push(endSentence(authors));
+  parts.push(`(${year}).`);
+  parts.push(title);
+  if (isArticle(item)) {
+    const src = container(item);
+    const vol = cleanText(item.volume);
+    const issue = cleanText(item.issue);
+    const pg = cleanText(item.pages);
+    let tail = src ? `${src}, ` : '';
+    if (vol) tail += `${vol}${issue ? `(${issue})` : ''}`;
+    if (pg) tail += `${tail ? ', ' : ''}${pg}`;
+    if (tail.trim()) parts.push(endSentence(tail.trim()));
+  } else {
+    const pub = publisher(item);
+    if (pub) parts.push(endSentence(pub));
+  }
+  const link = doiLink(item) || cleanText(item.url || '');
+  if (link) parts.push(link);
+  return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Referência em MLA 9 (texto puro). */
+export function mlaCitation(item: Item): string {
+  const authors = mlaAuthors(item.authors ?? []);
+  const title = cleanText(item.title || '');
+  const parts: string[] = [];
+  if (authors) parts.push(endSentence(authors));
+  if (title) parts.push(isArticle(item) ? `"${title.replace(/[.]+$/, '')}."` : endSentence(title));
+  if (isArticle(item)) {
+    const src = container(item);
+    const vol = cleanText(item.volume);
+    const issue = cleanText(item.issue);
+    const year = item.year != null ? String(item.year) : '';
+    const pg = pagesDash(item.pages);
+    const details: string[] = [];
+    if (vol) details.push(`vol. ${vol}`);
+    if (issue) details.push(`no. ${issue}`);
+    if (year) details.push(year);
+    if (pg) details.push(`${pg.includes('–') ? 'pp.' : 'p.'} ${pg}`);
+    let tail = src;
+    if (details.length) tail += `${tail ? ', ' : ''}${details.join(', ')}`;
+    if (tail.trim()) parts.push(endSentence(tail.trim()));
+  } else {
+    const pub = publisher(item);
+    const year = item.year != null ? String(item.year) : '';
+    const tail = [pub, year].filter(Boolean).join(', ');
+    if (tail) parts.push(endSentence(tail));
+  }
+  const link = doiLink(item);
+  if (link) parts.push(link);
+  return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Referência no estilo Harvard (author-date, texto puro). */
+export function harvardCitation(item: Item): string {
+  const authors = harvardAuthors(item.authors ?? []);
+  const year = item.year != null ? String(item.year) : 'n.d.';
+  const title = cleanText(item.title || '');
+  const parts: string[] = [];
+  if (authors) parts.push(`${authors} (${year})`);
+  else parts.push(`(${year})`);
+  if (title) parts.push(isArticle(item) ? `'${title.replace(/[.]+$/, '')}',` : endSentence(title));
+  if (isArticle(item)) {
+    const src = container(item);
+    const vol = cleanText(item.volume);
+    const issue = cleanText(item.issue);
+    const pg = pagesDash(item.pages);
+    const details: string[] = [];
+    if (vol) details.push(`${vol}${issue ? `(${issue})` : ''}`);
+    if (pg) details.push(`pp. ${pg}`);
+    let tail = src;
+    if (details.length) tail += `${tail ? ', ' : ''}${details.join(', ')}`;
+    if (tail.trim()) parts.push(endSentence(tail.trim()));
+  } else {
+    const pub = publisher(item);
+    if (pub) parts.push(endSentence(pub));
+  }
+  const link = doiLink(item);
+  if (link) parts.push(`Available at: ${link}.`);
+  return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Referência no estilo Vancouver (texto puro). */
+export function vancouverCitation(item: Item): string {
+  const authors = vancouverAuthors(item.authors ?? []);
+  const parts: string[] = [];
+  if (authors) parts.push(endSentence(authors));
+  if (item.title) parts.push(endSentence(item.title));
+  if (isArticle(item)) {
+    const src = container(item);
+    const year = item.year != null ? String(item.year) : '';
+    const vol = cleanText(item.volume);
+    const issue = cleanText(item.issue);
+    const pg = pagesDash(item.pages);
+    let loc = src ? endSentence(src) : '';
+    if (year || vol || issue || pg) {
+      let tail = year;
+      if (vol) tail += `;${vol}${issue ? `(${issue})` : ''}`;
+      if (pg) tail += `:${pg}`;
+      loc += `${loc ? ' ' : ''}${endSentence(tail.replace(/^;/, ''))}`;
+    }
+    if (loc.trim()) parts.push(loc.trim());
+  } else {
+    const pub = publisher(item);
+    const year = item.year != null ? String(item.year) : '';
+    let loc = pub;
+    if (year) loc += `${loc ? '; ' : ''}${year}`;
+    if (loc.trim()) parts.push(endSentence(loc.trim()));
+  }
+  if (item.doi) parts.push(`doi:${item.doi}`);
+  else if (item.url) parts.push(endSentence(cleanText(item.url)));
+  return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Referência no estilo Chicago (author-date, texto puro). */
+export function chicagoCitation(item: Item): string {
+  const authors = chicagoAuthors(item.authors ?? []);
+  const year = item.year != null ? String(item.year) : 'n.d.';
+  const title = cleanText(item.title || '');
+  const parts: string[] = [];
+  if (authors) parts.push(endSentence(authors));
+  parts.push(`${year}.`);
+  if (title) parts.push(isArticle(item) ? `"${title.replace(/[.]+$/, '')}."` : endSentence(title));
+  if (isArticle(item)) {
+    const src = container(item);
+    const vol = cleanText(item.volume);
+    const issue = cleanText(item.issue);
+    const pg = pagesDash(item.pages);
+    let tail = src;
+    if (vol) tail += `${tail ? ' ' : ''}${vol}`;
+    if (issue) tail += ` (${issue})`;
+    if (pg) tail += `: ${pg}`;
+    if (tail.trim()) parts.push(endSentence(tail.trim()));
+  } else {
+    const pub = publisher(item);
+    if (pub) parts.push(endSentence(pub));
+  }
+  const link = doiLink(item);
+  if (link) parts.push(link);
+  return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Formata a referência no estilo escolhido para cópia rápida. */
+export function citationFor(item: Item, style: CitationStyle): string {
+  switch (style) {
+    case 'apa': return apaCitation(item);
+    case 'mla': return mlaCitation(item);
+    case 'harvard': return harvardCitation(item);
+    case 'vancouver': return vancouverCitation(item);
+    case 'chicago': return chicagoCitation(item);
+    default: return abntCitation(item);
+  }
+}
+
+export function citationStyleLabel(style: CitationStyle): string {
+  return CITATION_STYLES.find((s) => s.id === style)?.label ?? 'ABNT';
+}
+
+export function risForItem(item: Item): string {
+  return exportRIS([item]).trim();
 }

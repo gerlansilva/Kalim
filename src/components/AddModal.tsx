@@ -3,7 +3,7 @@ import type { DragEvent } from 'react';
 import type { Item, Settings } from '../types';
 import { searchWorks, type SearchResult } from '../lib/enrich';
 import { doisFromPmids } from '../lib/europepmc';
-import { analyzePaste, parseImportText } from '../lib/importers';
+import { analyzePaste, extractDoiFromHtml, parseImportText } from '../lib/importers';
 import { formatAuthorsShort, itemTypeLabel } from '../lib/util';
 import { Icon } from './Icon';
 
@@ -14,7 +14,7 @@ interface AddModalProps {
   mode: 'demo' | 'github' | 'drive';
   initialTab?: Tab;
   onClose: () => void;
-  onAddDois: (input: string) => Promise<void>;
+  onAddDois: (input: string, opts?: { fetchPdf?: boolean }) => Promise<void>;
   onAddSearchResult: (r: SearchResult) => Promise<void>;
   onAddPdfs: (files: File[]) => Promise<void>;
   onImportItems: (items: Item[]) => Promise<void>;
@@ -31,6 +31,9 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [dragOver, setDragOver] = useState(false);
   const [importPreview, setImportPreview] = useState<{ filename: string; items: Item[]; error: string } | null>(null);
   const [pasteError, setPasteError] = useState('');
+  const [fetchOa, setFetchOa] = useState(true);
+  const [pdfDoi, setPdfDoi] = useState('');
+  const [pdfDoiError, setPdfDoiError] = useState('');
   const [readingClipboard, setReadingClipboard] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -45,6 +48,8 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   }, [onClose]);
 
   const analysis = useMemo(() => analyzePaste(doiText), [doiText]);
+  const pdfDoiAnalysis = useMemo(() => analyzePaste(pdfDoi), [pdfDoi]);
+  const pdfDoiCount = pdfDoiAnalysis.kind === 'dois' ? pdfDoiAnalysis.dois.length : 0;
 
   const pastedBib = useMemo(() => {
     if (analysis.kind !== 'bibliography') return null;
@@ -92,7 +97,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
       setSubmitting(true);
       const { dois, missing } = await doisFromPmids(analysis.pmids, settings.mailto);
       if (dois.length) {
-        await onAddDois(dois.join('\n'));
+        await onAddDois(dois.join('\n'), { fetchPdf: fetchOa });
         setSubmitting(false);
         onClose();
       } else {
@@ -101,10 +106,69 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
       }
       return;
     }
+    if (analysis.kind === 'url') {
+      setSubmitting(true);
+      try {
+        await addFromUrl(analysis.url);
+      } catch (e) {
+        setPasteError(e instanceof Error ? e.message : 'Não foi possível ler o link.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     // DOIs e URLs doi.org
     setSubmitting(true);
-    await onAddDois(analysis.dois.join('\n'));
+    await onAddDois(analysis.dois.join('\n'), { fetchPdf: fetchOa });
     setSubmitting(false);
+    onClose();
+  }
+
+  async function handlePdfByDoi() {
+    if (submitting || !pdfDoiCount) return;
+    setPdfDoiError('');
+    setSubmitting(true);
+    await onAddDois(pdfDoi, { fetchPdf: true });
+    setSubmitting(false);
+    onClose();
+  }
+
+  /** Link de artigo ou de PDF: tenta baixar o PDF, depois o DOI (arXiv e metatags da página). */
+  async function addFromUrl(url: string) {
+    const ax = url.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}|[a-z-]+\/[0-9]{7})(?:v\d+)?/i);
+    if (ax) {
+      await onAddDois(`10.48550/arXiv.${ax[1]}`, { fetchPdf: fetchOa });
+      onClose();
+      return;
+    }
+    const looksPdf = /\.pdf($|[?#])/i.test(url) || /\/pdf(\/|$)/i.test(url);
+    const fallbackName = (url.split('/').pop() || 'artigo.pdf').split('?')[0].replace(/\.pdf$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 80) || 'artigo';
+    if (looksPdf) {
+      const { fetchPdfFile } = await import('../lib/findpdf');
+      const file = await fetchPdfFile(url, fallbackName + '.pdf');
+      if (!file) throw new Error('O link não devolveu um PDF acessível (pode exigir login ou bloquear o download). Baixe o arquivo e use a aba PDF.');
+      await onAddPdfs([file]);
+      onClose();
+      return;
+    }
+    let res: Response;
+    try {
+      res = await fetch(url, { redirect: 'follow' });
+    } catch {
+      throw new Error('O site bloqueou a leitura direta da página. Baixe o PDF e use a aba PDF, ou cole o DOI.');
+    }
+    if (!res.ok) throw new Error(`A página respondeu ${res.status}. Verifique o link ou cole o DOI.`);
+    const ct = res.headers.get('content-type') || '';
+    if (/pdf/i.test(ct)) {
+      const blob = await res.blob();
+      await onAddPdfs([new File([blob], fallbackName + '.pdf', { type: 'application/pdf' })]);
+      onClose();
+      return;
+    }
+    const html = await res.text();
+    const doi = extractDoiFromHtml(html);
+    if (!doi) throw new Error('Abri a página, mas não encontrei um DOI. Cole o DOI, o BibTeX/RIS ou use a aba PDF.');
+    await onAddDois(doi, { fetchPdf: fetchOa });
     onClose();
   }
 
@@ -167,6 +231,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
 
   function onDropPdf(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
+    e.stopPropagation();
     setDragOver(false);
     void handlePdfs(e.dataTransfer.files);
   }
@@ -186,7 +251,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         <div className="tabs">
           {(
             [
-              ['doi', 'Colar'],
+              ['doi', 'Colar referência'],
               ['title', 'Título'],
               ['pdf', 'PDF'],
               ['import', 'Importar Zotero'],
@@ -201,7 +266,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
         {tab === 'doi' && (
           <div className="modal-body">
             <div className="paste-head">
-              <label className="field-label" htmlFor="doi-input">Colar DOI, URL, PMID, BibTeX, RIS ou CSL JSON</label>
+              <label className="field-label" htmlFor="doi-input">Colar DOI, link de artigo ou de PDF, PMID, BibTeX, RIS ou CSL JSON</label>
               <button
                 type="button"
                 className="btn sm"
@@ -217,7 +282,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
               className="input textarea mono"
               rows={6}
               autoFocus
-              placeholder={'10.1177/1094428114562629\nhttps://doi.org/10.1016/j.jbusres.2021.04.070\nPMID: 28912345\n@article{chave, title={...}}\nTY  - JOUR …'}
+              placeholder={'10.1177/1094428114562629\nhttps://doi.org/10.1016/j.jbusres.2021.04.070\nhttps://exemplo.org/artigo.pdf\nPMID: 28912345\n@article{chave, title={...}}\nTY  - JOUR …'}
               value={doiText}
               onChange={(e) => {
                 setDoiText(e.target.value);
@@ -232,6 +297,11 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
             {analysis.kind === 'pmids' && (
               <div className="paste-detect">
                 <Icon name="check" size={13} /> {analysis.pmids.length} PMID(s) reconhecido(s) — o DOI é buscado no Europe PMC.
+              </div>
+            )}
+            {analysis.kind === 'url' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> Link reconhecido — vou tentar baixar o PDF ou ler o DOI da página.
               </div>
             )}
             {analysis.kind === 'bibliography' && (
@@ -251,6 +321,12 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                   </li>
                 ))}
               </ul>
+            )}
+            {(analysis.kind === 'dois' || analysis.kind === 'pmids' || analysis.kind === 'url') && (
+              <label className="paste-opt">
+                <input type="checkbox" checked={fetchOa} onChange={(e) => setFetchOa(e.target.checked)} />
+                <span>Baixar PDF de acesso aberto quando disponível (Unpaywall/OpenAlex)</span>
+              </label>
             )}
             {pasteError && <div className="alert">{pasteError}</div>}
             <div className="modal-actions">
@@ -273,7 +349,9 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                       ? `Adicionar ${analysis.pmids.length} PMID(s)`
                       : analysis.kind === 'dois' && analysis.dois.length > 1
                         ? `Adicionar ${analysis.dois.length} DOIs`
-                        : 'Adicionar'}
+                        : analysis.kind === 'url'
+                          ? 'Adicionar do link'
+                          : 'Adicionar'}
               </button>
             </div>
           </div>
@@ -330,8 +408,10 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
           <div className="modal-body">
             <div
               className={'dropzone' + (dragOver ? ' over' : '')}
+              onDragEnter={(e) => e.stopPropagation()}
               onDragOver={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setDragOver(true);
               }}
               onDragLeave={() => setDragOver(false)}
@@ -355,6 +435,34 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
                 e.target.value = '';
               }}
             />
+            <div className="pdf-by-doi">
+              <label className="field-label" htmlFor="pdf-doi-input">Ou baixe o PDF pelo DOI</label>
+              <div className="search-row">
+                <input
+                  id="pdf-doi-input"
+                  className="input"
+                  placeholder="10.1177/1094428114562629"
+                  value={pdfDoi}
+                  onChange={(e) => {
+                    setPdfDoi(e.target.value);
+                    setPdfDoiError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && pdfDoiCount) void handlePdfByDoi();
+                  }}
+                />
+                <button className="btn primary" onClick={() => void handlePdfByDoi()} disabled={!pdfDoiCount || submitting}>
+                  {submitting ? 'Buscando…' : 'Baixar PDF'}
+                </button>
+              </div>
+              {pdfDoi && !pdfDoiCount && (
+                <div className="hint">Cole um DOI válido (ex.: 10.1177/1094428114562629) ou um link que contenha o DOI.</div>
+              )}
+              <div className="hint">
+                Busca os metadados e tenta baixar o PDF de acesso aberto. Se o artigo não tiver cópia aberta, a referência é adicionada sem PDF.
+              </div>
+              {pdfDoiError && <div className="alert">{pdfDoiError}</div>}
+            </div>
             <div className="modal-actions">
               <button className="btn" onClick={onClose}>Cancelar</button>
             </div>

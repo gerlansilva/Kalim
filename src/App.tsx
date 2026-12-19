@@ -1,5 +1,5 @@
 import { mergeParsed, registryMatches } from './lib/pdfparse';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
@@ -12,6 +12,13 @@ const PdfViewer = lazy(() => import('./components/PdfViewer').then((m) => ({ def
 import { MatrixView } from './components/MatrixView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix } from './lib/matrix';
+import {
+  deleteFolderInLibrary,
+  folderRenameTarget,
+  normalizeFolderName,
+  renameFolderInLibrary,
+  replaceFolderPrefix,
+} from './lib/folders';
 import { enrichItem, itemFromSearchResult, type EnrichSettings, type SearchResult } from './lib/enrich';
 import {
   EXPORT_LABELS,
@@ -39,7 +46,9 @@ import {
   canonicalPdfName,
   extractDoisFromText,
   formatAuthorsShort,
+  formatBytes,
   formatDoiUrl,
+  itemTypeLabel,
   normalizeDoi,
   normalizeTitle,
   nowIso,
@@ -92,7 +101,7 @@ interface Toast {
 }
 
 const STATUS_FACETS: FacetKey[] = ['toRead', 'reading', 'read'];
-const OTHER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'annotations'];
+const FILTER_FACETS: FacetKey[] = ['important', 'pdf', 'oa', 'pending', 'notes', 'annotations'];
 const IMPORTANT_TAG = 'importante';
 
 export default function App() {
@@ -114,11 +123,14 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [sort, setSort] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const clickSort = (k: SortKey) => {
-    if (sort === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSort(k); setSortDir('asc'); }
+  const changeSort = (k: SortKey) => {
+    setSort(k);
+    setSortDir(k === 'added' || k === 'year' || k === 'citations' ? 'desc' : 'asc');
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [pdfDragOver, setPdfDragOver] = useState(false);
+  const pdfDragDepth = useRef(0);
   const [bulkPanel, setBulkPanel] = useState<'tag' | 'folder' | null>(null);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
@@ -161,6 +173,7 @@ export default function App() {
   const [attachTo, setAttachTo] = useState<string | null>(null);
   const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
   const [newFolder, setNewFolder] = useState<{ parent: string } | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   const docKey = (d: { itemId: string; attachmentId: string }) => d.itemId + '|' + d.attachmentId;
   const viewer = docs.find((d) => docKey(d) === activeDoc) ?? null;
@@ -200,6 +213,17 @@ export default function App() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [sideOpen]);
+
+  // Fecha o popover de filtros ao clicar fora.
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (!el?.closest?.('.filters-wrap')) setFiltersOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [filtersOpen]);
 
   // Fecha o menu da conta (rodapé da barra lateral) ao clicar fora ou pressionar Esc.
   useEffect(() => {
@@ -621,7 +645,8 @@ export default function App() {
   /* --------------------------------- adicionar --------------------------------- */
 
   const addByDois = useCallback(
-    async (input: string) => {
+    async (input: string, opts?: { fetchPdf?: boolean }) => {
+      const fetchOa = opts?.fetchPdf !== false;
       const candidates: string[] = [];
       const seen = new Set<string>();
       for (const token of input.split(/[\s,]+/)) {
@@ -646,18 +671,54 @@ export default function App() {
       }
       await runBusy('Buscando metadados…', async () => {
         let added = 0;
+        let attachedExisting = 0;
+        let pdfAdded = 0;
+        let pdfBlocked = 0;
         let duplicates = 0;
         let failed = 0;
         let lastError = '';
         let lastAddedId = '';
+        const findPdfMod = fetchOa ? await import('./lib/findpdf') : null;
         for (let i = 0; i < candidates.length; i++) {
           const raw = candidates[i];
           const norm = normalizeDoi(raw) || raw;
-          setBusy(`Buscando metadados (${i + 1}/${candidates.length})…`);
-          if (findDuplicate(libraryRef.current.items, { doi: norm } as Item)) {
-            duplicates++;
+          const adapter = storageRef.current;
+          const fresh = libraryRef.current.items.find((it) => normalizeDoi(it.doi) === norm) ?? null;
+          if (fresh) {
+            let attached = false;
+            const hasPdf = fresh.attachments.some((a) => Boolean(a.fileId || a.repoPath));
+            if (findPdfMod && adapter && !hasPdf) {
+              try {
+                setBusy(`Buscando PDF de acesso aberto para item existente (${i + 1}/${candidates.length})…`);
+                const r = await findPdfMod.findPdf(fresh, settingsRef.current.mailto);
+                if (r.file) {
+                  setBusy(`Enviando PDF (${i + 1}/${candidates.length})…`);
+                  const att = await adapter.uploadPdf(r.file, canonicalPdfName(fresh, r.file.name));
+                  const result = await commit((lib) => ({
+                    ...lib,
+                    items: lib.items.map((it) =>
+                      it.id === fresh.id ? { ...it, attachments: [...it.attachments, att], modified: nowIso() } : it,
+                    ),
+                  }));
+                  if (result === 'ok') {
+                    attachedExisting++;
+                    lastAddedId = fresh.id;
+                    attached = true;
+                  } else if (result === 'conflict') {
+                    duplicates++;
+                    break;
+                  }
+                } else if (r.page) {
+                  pdfBlocked++;
+                }
+              } catch {
+                // sem PDF de acesso aberto: segue como duplicado
+              }
+            }
+            if (!attached) duplicates++;
             continue;
           }
+          setBusy(`Buscando metadados (${i + 1}/${candidates.length})…`);
           const seedItem: Item = {
             id: uid(),
             itemType: 'journalArticle',
@@ -686,10 +747,29 @@ export default function App() {
           };
           try {
             const enriched = await enrichItem(seedItem, enrichSettings());
-            const result = await commit((lib) => ({ ...lib, items: [...lib.items, enriched] }));
+            let final = enriched;
+            let gotPdf = false;
+            if (findPdfMod && adapter) {
+              try {
+                setBusy(`Buscando PDF de acesso aberto (${i + 1}/${candidates.length})…`);
+                const r = await findPdfMod.findPdf(enriched, settingsRef.current.mailto);
+                if (r.file) {
+                  setBusy(`Enviando PDF (${i + 1}/${candidates.length})…`);
+                  const att = await adapter.uploadPdf(r.file, canonicalPdfName(enriched, r.file.name));
+                  final = { ...enriched, attachments: [att] };
+                  gotPdf = true;
+                } else if (r.page) {
+                  pdfBlocked++;
+                }
+              } catch {
+                // adiciona só os metadados
+              }
+            }
+            const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
             if (result === 'ok') {
               added++;
-              lastAddedId = enriched.id;
+              if (gotPdf) pdfAdded++;
+              lastAddedId = final.id;
             } else if (result === 'conflict' || result === 'error') {
               if (result === 'error') failed++;
               break;
@@ -699,12 +779,21 @@ export default function App() {
             lastError = e instanceof Error ? e.message : '';
           }
         }
-        if (added) {
+        if (added || attachedExisting) {
           if (lastAddedId) setSelectedId(lastAddedId);
-          toast(
-            'success',
-            `${added} item(ns) adicionado(s)${duplicates ? `, ${duplicates} duplicado(s)` : ''}${failed ? `, ${failed} falha(s)` : ''}.${failed && lastError ? ' ' + lastError : ''}`,
-          );
+          const parts: string[] = [];
+          if (added) parts.push(`${added} item(ns) adicionado(s)`);
+          if (attachedExisting) parts.push(`${attachedExisting} PDF(s) anexado(s) a item(ns) existente(s)`);
+          if (pdfAdded) parts.push(`${pdfAdded} com PDF`);
+          if (duplicates) parts.push(`${duplicates} duplicado(s)`);
+          if (failed) parts.push(`${failed} falha(s)`);
+          let message = parts.join(', ') + '.';
+          if (fetchOa && pdfAdded === 0 && attachedExisting === 0 && added > 0) {
+            message += pdfBlocked
+              ? ' O PDF de acesso aberto existe, mas o site bloqueou o download automático; use “Buscar PDF” no item para abrir a página.'
+              : ' Nenhum PDF de acesso aberto encontrado.';
+          }
+          toast('success', message + (failed && lastError ? ' ' + lastError : ''));
         } else if (duplicates && !failed) {
           toast('info', `${duplicates} DOI(s) já estavam na biblioteca.`);
         } else if (failed) {
@@ -848,6 +937,45 @@ export default function App() {
     [commit, enrichSettings, runBusy, toast, attachTo, openDoc],
   );
 
+  /* Arraste e solte PDFs em qualquer lugar do app (fora dos modais). */
+  const dragHasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const dragInsideModal = (e: React.DragEvent) => Boolean((e.target as HTMLElement | null)?.closest?.('.modal-backdrop'));
+  const onAppDragEnter = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    e.preventDefault();
+    pdfDragDepth.current += 1;
+    setPdfDragOver(true);
+  }, []);
+  const onAppDragOver = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
+  const onAppDragLeave = useCallback((e: React.DragEvent) => {
+    if (!dragHasFiles(e) || dragInsideModal(e)) return;
+    pdfDragDepth.current = Math.max(0, pdfDragDepth.current - 1);
+    if (!pdfDragDepth.current) setPdfDragOver(false);
+  }, []);
+  const onAppDrop = useCallback(
+    (e: React.DragEvent) => {
+      if (!dragHasFiles(e) || dragInsideModal(e)) return;
+      e.preventDefault();
+      pdfDragDepth.current = 0;
+      setPdfDragOver(false);
+      const all = Array.from(e.dataTransfer.files ?? []);
+      const pdfs = all.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+      if (!pdfs.length) {
+        toast('info', 'Solte arquivos PDF para adicionar à biblioteca.');
+        return;
+      }
+      if (pdfs.length < all.length) {
+        toast('info', `${all.length - pdfs.length} arquivo(s) ignorado(s): só PDFs são aceitos.`);
+      }
+      void addPdfs(pdfs);
+    },
+    [addPdfs, toast],
+  );
+
   const importItems = useCallback(
     async (items: Item[]) => {
       await runBusy('Importando referências…', async () => {
@@ -942,7 +1070,7 @@ export default function App() {
 
   const extractRefsFromPdf = useCallback(
     async (item: Item): Promise<void> => {
-      const att = item.attachments[0];
+      const att = item.attachments.find((a) => Boolean(a.fileId || a.repoPath)) ?? item.attachments[0];
       if (!att) return;
       toast('info', 'Lendo as referências do PDF…');
       try {
@@ -951,7 +1079,7 @@ export default function App() {
         const info = await extractPdfInfo(new File([blob], att.name || 'artigo.pdf', { type: 'application/pdf' }));
         const refs = info.parsed?.references ?? [];
         if (!refs.length) {
-          toast('info', 'Não achei a lista de referências. Abra o PDF, selecione o texto delas e use o ícone de lista.');
+          toast('info', 'Não achei uma lista de referências neste PDF. No leitor, selecione o texto das referências e use o botão de lista para adicioná-las.');
           return;
         }
         const pages = info.parsed?.referencePages;
@@ -959,7 +1087,7 @@ export default function App() {
           ...lib,
           items: lib.items.map((x) => (x.id === item.id ? { ...x, references: refs, refPages: pages, modified: nowIso() } : x)),
         }));
-        toast('success', `${refs.length} referências lidas do PDF.`);
+        toast('success', `${refs.length} ${refs.length === 1 ? 'referência lida' : 'referências lidas'} do PDF.`);
       } catch (e) {
         toast('error', e instanceof Error ? e.message : 'Não consegui ler o PDF.');
       }
@@ -968,12 +1096,41 @@ export default function App() {
   );
 
   const createFolder = useCallback(async (parent: string, name: string) => {
-    const clean = name.trim().replace(/\//g, '-');
+    const clean = normalizeFolderName(name);
     if (!clean) return;
     const path = parent ? parent + '/' + clean : clean;
     await commit((lib) => ({ ...lib, folders: Array.from(new Set([...(lib.folders ?? []), path])) }));
-    setOpenFolders((prev) => new Set(prev).add(parent));
+    if (parent) setOpenFolders((prev) => new Set(prev).add(parent));
   }, [commit]);
+  const renameFolder = useCallback(async (path: string, name: string) => {
+    const target = folderRenameTarget(path, name);
+    if (!target) return;
+    const stamp = nowIso();
+    const result = await commit((lib) => renameFolderInLibrary(lib, path, name, stamp));
+    if (result === 'ok') {
+      const rep = (p: string) => replaceFolderPrefix(p, path, target);
+      setOpenFolders((prev) => new Set(Array.from(prev, rep)));
+      setFolder((cur) => (cur ? rep(cur) : cur));
+      toast('success', `Pasta renomeada para “${target}”.`);
+    }
+  }, [commit, toast]);
+  const deleteFolder = useCallback(async (path: string) => {
+    const lib = libraryRef.current;
+    const known = [...(lib.folders ?? []), ...lib.items.flatMap((it) => it.collections ?? [])];
+    const hasSubs = known.some((f) => f.startsWith(path + '/'));
+    const ok = window.confirm(
+      `Excluir a pasta “${path}”${hasSubs ? ' e suas subpastas' : ''}? Os itens continuam na biblioteca.`,
+    );
+    if (!ok) return;
+    const stamp = nowIso();
+    const result = await commit((cur) => deleteFolderInLibrary(cur, path, stamp));
+    if (result === 'ok') {
+      setOpenFolders((prev) => new Set(Array.from(prev).filter((p) => p !== path && !p.startsWith(path + '/'))));
+      setFolder((cur) => (cur && (cur === path || cur.startsWith(path + '/')) ? null : cur));
+      setRenamingFolder((cur) => (cur === path ? null : cur));
+      toast('success', `Pasta “${path}” excluída.`);
+    }
+  }, [commit, toast]);
   const moveToFolder = useCallback(async (itemId: string, path: string) => {
     await commit((lib) => ({ ...lib, items: lib.items.map((it) => (it.id === itemId ? { ...it, collections: Array.from(new Set([...(it.collections ?? []), path])) } : it)) }));
   }, [commit]);
@@ -1172,10 +1329,32 @@ export default function App() {
             <button type="button" className="ftree-chev" aria-label={open ? 'Recolher' : 'Expandir'} onClick={() => setOpenFolders((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; })} style={{ visibility: hasKids ? 'visible' : 'hidden' }}>
               <Icon name="chevron" size={11} style={{ transform: open ? 'rotate(90deg)' : undefined }} />
             </button>
-            <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
-              <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
-            </button>
-            <button type="button" className="ftree-add" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => { setOpenFolders((prev) => new Set(prev).add(path)); setNewFolder({ parent: path }); }}><Icon name="plus" size={12} /></button>
+            {renamingFolder === path ? (
+              <input
+                autoFocus
+                className="ftree-input"
+                defaultValue={name}
+                aria-label={`Novo nome da pasta ${name}`}
+                onBlur={() => setRenamingFolder(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenamingFolder(null);
+                  if (e.key === 'Enter') {
+                    const value = (e.target as HTMLInputElement).value;
+                    setRenamingFolder(null);
+                    void renameFolder(path, value);
+                  }
+                }}
+              />
+            ) : (
+              <>
+                <button type="button" className="ftree-name" title={path} onClick={() => { setFolder(folder === path ? null : path); setCenterTab('library'); setSideOpen(false); }}>
+                  <Icon name="folder" size={14} /> <span>{name}</span><em>{folderCount(path)}</em>
+                </button>
+                <button type="button" className="ftree-edit" title="Renomear pasta" aria-label={`Renomear pasta ${name}`} onClick={() => setRenamingFolder(path)}><Icon name="edit" size={12} /></button>
+                <button type="button" className="ftree-add" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => { setOpenFolders((prev) => new Set(prev).add(path)); setNewFolder({ parent: path }); }}><Icon name="plus" size={12} /></button>
+                <button type="button" className="ftree-del" title="Excluir pasta" aria-label={`Excluir pasta ${name}`} onClick={() => void deleteFolder(path)}><Icon name="trash" size={12} /></button>
+              </>
+            )}
           </div>
           {open && (
             <div className="ftree-kids">
@@ -1232,6 +1411,15 @@ export default function App() {
     setFacets([]);
     setFolder(null);
     setTagFilter(null);
+  }, []);
+
+  const toggleExpanded = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }, []);
 
   const toggleSelect = useCallback((id: string) => {
@@ -1528,7 +1716,13 @@ export default function App() {
   const bulkReadToggle: 'read' | 'toRead' = selectedItems.some((it) => (it.readingStatus ?? 'toRead') !== 'read') ? 'read' : 'toRead';
 
   return (
-    <div className={'app' + (selectedIds.size ? ' has-bulk' : '')}>
+    <div
+      className={'app' + (selectedIds.size ? ' has-bulk' : '') + (pdfDragOver ? ' pdf-dragging' : '')}
+      onDragEnter={onAppDragEnter}
+      onDragOver={onAppDragOver}
+      onDragLeave={onAppDragLeave}
+      onDrop={onAppDrop}
+    >
       <header className="topbar">
         <button
           type="button"
@@ -1654,13 +1848,13 @@ export default function App() {
               <nav className="side-nav" aria-label="Biblioteca">
                 <button
                   type="button"
-                  className={'side-item' + (facets.length === 0 && centerTab === 'library' ? ' active' : '')}
+                  className={'side-item' + (!hasAnyFilter && centerTab === 'library' ? ' active' : '')}
                   onClick={() => {
-                    setFacets([]);
+                    clearAllFilters();
                     setCenterTab('library');
                     setSideOpen(false);
                   }}
-                  title="Mostrar todos os status de leitura"
+                  title="Mostrar todos os itens"
                 >
                   <Icon name="book" size={15} />
                   <span>Biblioteca</span>
@@ -1821,22 +2015,31 @@ export default function App() {
               <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
-              <select
-                className="sort-select"
-                value={sort}
-                onChange={(e) => { const k = e.target.value as SortKey; setSort(k); setSortDir(k === 'added' || k === 'year' ? 'desc' : 'asc'); }}
-                aria-label="Ordenar por"
-                title="Ordenar por"
-              >
-                <option value="added">Data de adição</option>
-                <option value="title">Título</option>
-                <option value="author">Autor</option>
-                <option value="year">Ano</option>
-                <option value="source">Publicação</option>
-              </select>
-              <button type="button" className="icon-btn" onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))} title={sortDir === 'asc' ? 'Crescente' : 'Decrescente'} aria-label="Inverter ordem">
-                <Icon name="chevron" size={14} style={{ transform: sortDir === 'asc' ? 'rotate(180deg)' : undefined }} />
-              </button>
+              <div className="sortbox head-sort">
+                <select
+                  value={sort}
+                  onChange={(e) => changeSort(e.target.value as SortKey)}
+                  aria-label="Ordenar por"
+                  title="Ordenar por"
+                >
+                  <option value="added">Data de adição</option>
+                  <option value="title">Título</option>
+                  <option value="author">Autor</option>
+                  <option value="year">Ano</option>
+                  <option value="source">Publicação</option>
+                  <option value="citations">Citações</option>
+                </select>
+                <button
+                  type="button"
+                  className="icon-btn sort-dir"
+                  onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  title={sortDir === 'asc' ? 'Ordem crescente' : 'Ordem decrescente'}
+                  aria-label={sortDir === 'asc' ? 'Ordem crescente (alternar)' : 'Ordem decrescente (alternar)'}
+                >
+                  <Icon name="chevron" size={12} style={{ transform: sortDir === 'asc' ? 'rotate(180deg)' : undefined }} />
+                </button>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, link, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
               <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
@@ -1848,6 +2051,42 @@ export default function App() {
               >
                 <Icon name="download" size={16} />
               </button>
+              <div className="filters-wrap">
+                <button
+                  type="button"
+                  className={'icon-btn' + (facets.length ? ' on' : '')}
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  disabled={!ready}
+                  title="Filtrar por características (F)"
+                  aria-label="Filtros"
+                  aria-haspopup="dialog"
+                  aria-expanded={filtersOpen}
+                >
+                  <Icon name="filter" size={16} />
+                  {facets.length > 0 && <span className="filter-badge">{facets.length}</span>}
+                </button>
+                {filtersOpen && (
+                  <div className="filters-pop" role="dialog" aria-label="Filtros da biblioteca">
+                    <div className="fp-title">Filtros <em>características</em></div>
+                    {FILTER_FACETS.map((id) => {
+                      const on = facets.includes(id);
+                      return (
+                        <label key={id} className={'fp-row' + (on ? ' on' : '')}>
+                          <input type="checkbox" checked={on} onChange={() => toggleFacet(id)} />
+                          <span className="fp-label">{FACET_LABELS[id]}</span>
+                          <em>{scopedFacetCounts[id]}</em>
+                        </label>
+                      );
+                    })}
+                    <div className="fp-foot">
+                      <span>{facets.length ? `${facets.length} filtro(s) ativo(s)` : 'Nenhum filtro ativo'}</span>
+                      {facets.length > 0 && (
+                        <button type="button" className="link-btn" onClick={() => setFacets([])}>Limpar</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1916,45 +2155,116 @@ export default function App() {
               const rs = it.readingStatus ?? 'toRead';
               const annCount = it.annotations?.length ?? 0;
               const pdf = it.attachments.length > 0 ? pdfTarget(it) : undefined;
+              const note = (it.notes ?? '').trim();
+              const isImportant = (it.tags ?? []).includes(IMPORTANT_TAG);
+              const childCount = it.attachments.length + (note ? 1 : 0);
+              const expanded = expandedIds.has(it.id);
               return (
-                <div
-                  key={it.id}
-                  role="row"
-                  tabIndex={0}
-                  aria-selected={selected}
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData('text/kalim-item', it.id)}
-                  className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '')}
-                  onClick={() => setSelectedId(it.id)}
-                  onDoubleClick={() => pdf && openAttachment(it, pdf)}
-                  onContextMenu={(e) => { e.preventDefault(); setSelectedId(it.id); setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), item: it }); }}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter') { e.preventDefault(); if (pdf) openAttachment(it, pdf); else setSelectedId(it.id); }
-                    if (e.key === ' ') { e.preventDefault(); setSelectedId(it.id); }
-                  }}
-                >
-                  <span className="c-sel">
-                    <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
-                    <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
-                  </span>
-                  <span className="c-main">
-                    <span className="c-title" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
-                    <span className="c-meta">
-                      {it.authors.length > 0 && <span>{formatAuthorsShort(it.authors, 3)}</span>}
-                      {it.source && <span className="c-source" title={it.source}>{it.source}</span>}
-                      {it.year != null && <span className="c-year">{it.year}</span>}
+                <Fragment key={it.id}>
+                  <div
+                    role="row"
+                    tabIndex={0}
+                    aria-selected={selected}
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('text/kalim-item', it.id)}
+                    className={'item-row' + (selected ? ' selected' : '') + (bulkChecked ? ' bulk-selected' : '') + (expanded ? ' expanded' : '')}
+                    onClick={() => setSelectedId(it.id)}
+                    onDoubleClick={() => pdf && openAttachment(it, pdf)}
+                    onContextMenu={(e) => { e.preventDefault(); setSelectedId(it.id); setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), item: it }); }}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter') { e.preventDefault(); if (pdf) openAttachment(it, pdf); else setSelectedId(it.id); }
+                      if (e.key === ' ') { e.preventDefault(); setSelectedId(it.id); }
+                    }}
+                  >
+                    <span className="c-sel">
+                      <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
+                      <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
                     </span>
-                  </span>
-                  <span className="c-ind">
-                    {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
-                    {pdf && (
-                      <button type="button" className="pdf-pill" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
-                        <Icon name="file" size={14} />
-                      </button>
-                    )}
-                  </span>
-                </div>
+                    <div className="item-main">
+                      <div className="item-line">
+                        {childCount > 0 ? (
+                          <button
+                            type="button"
+                            className={'row-expand' + (expanded ? ' open' : '')}
+                            aria-label={expanded ? 'Recolher anexos e notas' : 'Expandir anexos e notas'}
+                            aria-expanded={expanded}
+                            onClick={(e) => { e.stopPropagation(); toggleExpanded(it.id); }}
+                          >
+                            <Icon name="chevron" size={11} />
+                          </button>
+                        ) : (
+                          <span className="row-expand" aria-hidden="true" />
+                        )}
+                        <span className="item-title-row">
+                          <span className="c-title-text" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
+                          <button
+                            type="button"
+                            className={'row-star' + (isImportant ? ' on' : '')}
+                            title={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+                            aria-label={isImportant ? 'Remover de Importantes' : 'Marcar como importante'}
+                            aria-pressed={isImportant}
+                            onClick={(e) => { e.stopPropagation(); toggleImportant(it); }}
+                          >
+                            <Icon name="star" size={13} />
+                          </button>
+                        </span>
+                        <span className="row-actions">
+                          {annCount > 0 && <em className="ind-n" title="Marcações no PDF">{annCount}</em>}
+                          {pdf && (
+                            <button type="button" className="pdf-pill row-pdf" title="Abrir PDF" aria-label="Abrir PDF" onClick={(e) => { e.stopPropagation(); openAttachment(it, pdf); }}>
+                              <Icon name="file" size={12} /> PDF
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="row-act"
+                            title="Excluir item"
+                            aria-label={`Excluir ${it.title || 'item'}`}
+                            onClick={(e) => { e.stopPropagation(); setDeleteTarget({ kind: 'item', item: it }); }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </span>
+                      </div>
+                      <div className="item-meta">
+                        {it.authors.length > 0 && <span className="meta-authors">{formatAuthorsShort(it.authors, 3)}</span>}
+                        {it.source && <span className="meta-source" title={it.source}>{it.source}</span>}
+                        {it.year != null && <span className="meta-year">{it.year}</span>}
+                        <span className="meta-type">{itemTypeLabel(it.itemType)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  {expanded && childCount > 0 && (
+                    <div className="item-children" role="group" aria-label={`Anexos e notas de ${it.title || 'item'}`}>
+                      {it.attachments.map((a) => (
+                        <button
+                          type="button"
+                          key={a.id}
+                          className="child-row"
+                          onClick={(e) => { e.stopPropagation(); openAttachment(it, a); }}
+                          title={`Abrir ${a.name}`}
+                        >
+                          <Icon name="file" size={13} />
+                          <span className="child-name">{a.name}</span>
+                          <span className="child-meta">{a.size ? formatBytes(a.size) : ''}</span>
+                        </button>
+                      ))}
+                      {note && (
+                        <button
+                          type="button"
+                          className="child-row"
+                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                          title="Ver notas no painel do item"
+                        >
+                          <Icon name="paste" size={13} />
+                          <span className="child-name">{note.replace(/\s+/g, ' ').slice(0, 110)}</span>
+                          <span className="child-meta">Nota</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </Fragment>
               );
             })}
           </div>
@@ -2022,8 +2332,8 @@ export default function App() {
               className={'bb-btn' + (bulkPanel === 'folder' ? ' active' : '')}
               onClick={() => setBulkPanel(bulkPanel === 'folder' ? null : 'folder')}
               aria-expanded={bulkPanel === 'folder'}
-              title="Mover para pasta"
-              aria-label="Mover para pasta"
+              title="Adicionar à pasta"
+              aria-label="Adicionar à pasta"
             >
               <Icon name="folder" size={16} />
             </button>
@@ -2087,7 +2397,7 @@ export default function App() {
                 className="input"
                 autoFocus
                 list="bulk-folder-list"
-                placeholder="Pasta de destino…"
+                placeholder="Adicionar à pasta…"
                 value={bulkFolder}
                 onChange={(e) => setBulkFolder(e.target.value)}
                 aria-label="Pasta para os itens selecionados"
@@ -2097,7 +2407,7 @@ export default function App() {
                   <option key={f} value={f} />
                 ))}
               </datalist>
-              <button className="btn primary sm" type="submit" disabled={!bulkFolder.trim() || saving}>Mover</button>
+              <button className="btn primary sm" type="submit" disabled={!bulkFolder.trim() || saving}>Adicionar</button>
             </form>
           )}
           <button
@@ -2308,6 +2618,16 @@ export default function App() {
             }
           }}
         />
+      )}
+
+      {pdfDragOver && (
+        <div className="pdf-drop-overlay" aria-hidden="true">
+          <div className="pdf-drop-card">
+            <Icon name="file" size={30} />
+            <b>Solte os PDFs para adicionar à biblioteca</b>
+            <span>O DOI, o título, os autores, o ano e as referências são reconhecidos automaticamente.</span>
+          </div>
+        </div>
       )}
 
       {busy && (

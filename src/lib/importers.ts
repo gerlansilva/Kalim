@@ -9,6 +9,7 @@ export type PasteAnalysis =
   | { kind: 'bibliography'; format: 'bibtex' | 'ris' | 'csl-json'; filename: string }
   | { kind: 'dois'; dois: string[] }
   | { kind: 'pmids'; pmids: string[] }
+  | { kind: 'url'; url: string }
   | { kind: 'unknown' };
 
 /**
@@ -55,7 +56,39 @@ export function analyzePaste(input: string): PasteAnalysis {
   }
   if (pmids.length) return { kind: 'pmids', pmids };
 
+  const url = singleUrl(text);
+  if (url) return { kind: 'url', url };
+
   return { kind: 'unknown' };
+}
+
+/** Link http(s) colado sozinho (ex.: artigo no editor ou PDF de acesso aberto). */
+export function singleUrl(input: string): string {
+  const text = String(input ?? '').trim();
+  if (!/^https?:\/\/\S+$/i.test(text)) return '';
+  return text.replace(/[)\].,;]+$/, '');
+}
+
+/** Tenta achar o DOI nos metadados de uma página HTML de artigo. */
+export function extractDoiFromHtml(html: string): string {
+  const text = String(html ?? '');
+  const metaPatterns = [
+    /<meta[^>]+name=["']citation_doi["'][^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]*name=["']citation_doi["']/i,
+    /<meta[^>]+name=["']dc\.identifier["'][^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+name=["']DC\.Identifier["'][^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+property=["']citation_doi["'][^>]*content=["']([^"']+)["']/i,
+  ];
+  for (const re of metaPatterns) {
+    const m = text.match(re);
+    if (m && m[1]) {
+      const doi = normalizeDoi(m[1]);
+      if (doi) return doi;
+    }
+  }
+  const loose = text.match(/\b10\.\d{4,9}\/[^\s"'<>]+/i);
+  if (loose) return normalizeDoi(loose[0]);
+  return '';
 }
 
 export function detectFormat(filename: string, text: string): 'bibtex' | 'ris' | 'csl-json' {

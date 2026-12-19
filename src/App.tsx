@@ -12,6 +12,7 @@ import { ItemDetail } from './components/ItemDetail';
 // O leitor carrega o pdf.js sob demanda (fica fora do bundle inicial).
 const PdfViewer = lazy(() => import('./components/PdfReader').then((m) => ({ default: m.PdfViewer })));
 import { MatrixView } from './components/MatrixView';
+import { WriteView } from './components/WriteView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { buildMatrix } from './lib/matrix';
 import {
@@ -152,7 +153,7 @@ export default function App() {
   const [newTagOpen, setNewTagOpen] = useState(false);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
+  const [centerTab, setCenterTab] = useState<'library' | 'matrix' | 'write'>('library');
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('kalim-side-collapsed') === '1'; } catch { return false; } });
   const toggleSide = () => setSideCollapsed((v) => { const n = !v; try { localStorage.setItem('kalim-side-collapsed', n ? '1' : '0'); } catch { /* ignora */ } return n; });
@@ -1111,6 +1112,14 @@ export default function App() {
     setStateOpen(false);
   }, []);
 
+  const openWrite = useCallback(() => {
+    setSelectedId(null);
+    setNetQuery('');
+    setCenterTab('write');
+    setSideOpen(false);
+    setStateOpen(false);
+  }, []);
+
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
     const adapter = storageRef.current;
     if (!adapter) throw new Error('Armazenamento indisponível.');
@@ -2018,7 +2027,8 @@ export default function App() {
         className={
           'workspace' +
           (sideCollapsed ? ' side-collapsed' : '') +
-          (centerTab === 'matrix' ? ' is-matrix' : '')
+          (centerTab === 'matrix' ? ' is-matrix' : '') +
+          (centerTab === 'write' ? ' is-write' : '')
         }
       >
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
@@ -2080,6 +2090,15 @@ export default function App() {
                 >
                   <Icon name="columns" size={15} />
                   <span>Fichamento</span>
+                </button>
+                <button
+                  type="button"
+                  className={'side-item' + (centerTab === 'write' ? ' active' : '')}
+                  onClick={openWrite}
+                  title="Citar e escrever"
+                >
+                  <Icon name="edit" size={15} />
+                  <span>Escrever</span>
                 </button>
               </nav>
             </div>
@@ -2851,6 +2870,7 @@ export default function App() {
               </div>
             )
           )}
+          {centerTab === 'write' && <WriteView items={library.items} onToast={toast} />}
         </section>
 
       </main>

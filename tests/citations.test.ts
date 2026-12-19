@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   CITATION_STYLES,
+  bibliographyFor,
   citationFor,
+  inTextCitation,
   risForItem,
 } from '../src/lib/citations';
 import type { Item } from '../src/types';
@@ -100,5 +102,53 @@ describe('estilos de citação', () => {
     expect(ris).toContain('TI  - Bibliometric methods in management and organization');
     expect(ris).toContain('DO  - 10.1177/1094428114562629');
     expect(ris).toContain('ER  -');
+  });
+});
+
+describe('citações no texto e bibliografia', () => {
+  it('formata autor–data conforme o estilo, com um, dois, três e quatro autores', () => {
+    const dois = article();
+    expect(inTextCitation(dois, 'abnt')).toBe('(ZUPIC; ČATER, 2015)');
+    expect(inTextCitation(dois, 'apa')).toBe('(Zupic & Čater, 2015)');
+    expect(inTextCitation(dois, 'mla')).toBe('(Zupic and Čater 2015)');
+    expect(inTextCitation(dois, 'harvard')).toBe('(Zupic and Čater, 2015)');
+    expect(inTextCitation(dois, 'chicago')).toBe('(Zupic and Čater 2015)');
+    expect(inTextCitation(dois, 'vancouver', 3)).toBe('[3]');
+
+    const tres = article({ authors: [
+      { name: 'Ana Souza', family: 'Souza', given: 'Ana' },
+      { name: 'Bruno Lima', family: 'Lima', given: 'Bruno' },
+      { name: 'Carla Dias', family: 'Dias', given: 'Carla' },
+    ] });
+    expect(inTextCitation(tres, 'abnt')).toBe('(SOUZA; LIMA; DIAS, 2015)');
+    expect(inTextCitation(tres, 'apa')).toBe('(Souza et al., 2015)');
+    expect(inTextCitation(tres, 'harvard')).toBe('(Souza, Lima and Dias, 2015)');
+    expect(inTextCitation(tres, 'chicago')).toBe('(Souza, Lima, and Dias 2015)');
+
+    const quatro = article({ authors: [
+      { name: 'Ana Souza', family: 'Souza', given: 'Ana' },
+      { name: 'Bruno Lima', family: 'Lima', given: 'Bruno' },
+      { name: 'Carla Dias', family: 'Dias', given: 'Carla' },
+      { name: 'Davi Rocha', family: 'Rocha', given: 'Davi' },
+    ] });
+    expect(inTextCitation(quatro, 'abnt')).toBe('(SOUZA et al., 2015)');
+    expect(inTextCitation(quatro, 'harvard')).toBe('(Souza et al., 2015)');
+  });
+
+  it('usa fallback para sem autor e sem ano', () => {
+    const sem = article({ authors: [], year: null, title: 'Redes de colaboração científica' });
+    expect(inTextCitation(sem, 'abnt')).toBe('(REDES DE COLABORAÇÃO, s. d.)');
+    expect(inTextCitation(sem, 'apa')).toBe('(Redes de colaboração, n.d.)');
+  });
+
+  it('ordena a bibliografia: Vancouver na ordem de citação e os demais por autor/título', () => {
+    const a = article({ id: 'a', title: 'Zeta', authors: [{ name: 'Ana Souza', family: 'Souza', given: 'Ana' }], year: 2020 });
+    const b = article({ id: 'b', title: 'Alfa', authors: [{ name: 'Bruno Lima', family: 'Lima', given: 'Bruno' }], year: 2021 });
+    const van = bibliographyFor([a, b], 'vancouver', ['b', 'a']);
+    expect(van.map((x) => x.id)).toEqual(['b', 'a']);
+    expect(van[0].text.startsWith('1. Lima B.')).toBe(true);
+    expect(van[1].text.startsWith('2. Souza A.')).toBe(true);
+    const apa = bibliographyFor([a, b], 'apa');
+    expect(apa.map((x) => x.id)).toEqual(['b', 'a']);
   });
 });

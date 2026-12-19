@@ -372,6 +372,82 @@ export function citationFor(item: Item, style: CitationStyle): string {
   }
 }
 
+/* --------------------- Citações no texto (autor–data / numérica) --------------------- */
+
+function inTextAuthor(item: Item): string {
+  return (item.authors ?? []).map(fam).map((x) => x.trim()).filter(Boolean)[0] || '';
+}
+
+function inTextFallback(item: Item): string {
+  const words = cleanText(item.title || '').split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+  return words || 'Sem autor';
+}
+
+function yearText(item: Item, missing: string): string {
+  return item.year != null ? String(item.year) : missing;
+}
+
+/**
+ * Citação no texto no estilo escolhido. `number` só é usado em estilos numéricos (Vancouver),
+ * onde a numeração segue a ordem de primeira aparição no texto.
+ */
+export function inTextCitation(item: Item, style: CitationStyle, number = 1): string {
+  if (style === 'vancouver') return `[${number}]`;
+  const fams = (item.authors ?? []).map(fam).map((x) => x.trim()).filter(Boolean);
+  const year = yearText(item, style === 'abnt' ? 's. d.' : 'n.d.');
+  if (style === 'abnt') {
+    const up = (x: string) => x.toLocaleUpperCase('pt-BR');
+    const who = fams.length >= 4
+      ? `${up(fams[0])} et al.`
+      : fams.length
+        ? fams.map(up).join('; ')
+        : up(inTextFallback(item));
+    return `(${who}, ${year})`;
+  }
+  if (style === 'apa') {
+    const who = fams.length >= 3 ? `${fams[0]} et al.` : fams.length === 2 ? `${fams[0]} & ${fams[1]}` : fams[0] || inTextFallback(item);
+    return `(${who}, ${year})`;
+  }
+  if (style === 'mla') {
+    const who = fams.length >= 3 ? `${fams[0]} et al.` : fams.length === 2 ? `${fams[0]} and ${fams[1]}` : fams[0] || inTextFallback(item);
+    return `(${who} ${year})`;
+  }
+  if (style === 'harvard') {
+    if (fams.length >= 4) return `(${fams[0]} et al., ${year})`;
+    if (fams.length === 3) return `(${fams[0]}, ${fams[1]} and ${fams[2]}, ${year})`;
+    if (fams.length === 2) return `(${fams[0]} and ${fams[1]}, ${year})`;
+    return `(${fams[0] || inTextFallback(item)}, ${year})`;
+  }
+  // chicago (autor–data)
+  let who: string;
+  if (fams.length >= 4) who = `${fams[0]} et al.`;
+  else if (fams.length === 3) who = `${fams[0]}, ${fams[1]}, and ${fams[2]}`;
+  else if (fams.length === 2) who = `${fams[0]} and ${fams[1]}`;
+  else who = fams[0] || inTextFallback(item);
+  return `(${who} ${year})`;
+}
+
+/** Bibliografia ordenada: Vancouver segue a ordem de citação; os demais estilos ordenam por autor/título. */
+export function bibliographyFor(
+  items: Item[],
+  style: CitationStyle,
+  citedIds?: string[],
+): Array<{ id: string; text: string }> {
+  if (style === 'vancouver') {
+    const order = citedIds ?? items.map((i) => i.id);
+    const byId = new Map(items.map((i) => [i.id, i]));
+    return order
+      .map((id, index) => {
+        const it = byId.get(id);
+        return it ? { id, text: `${index + 1}. ${citationFor(it, style)}` } : null;
+      })
+      .filter((x): x is { id: string; text: string } => Boolean(x));
+  }
+  return items
+    .map((it) => ({ id: it.id, text: citationFor(it, style) }))
+    .sort((a, b) => a.text.localeCompare(b.text, 'pt-BR', { sensitivity: 'base' }));
+}
+
 export function citationStyleLabel(style: CitationStyle): string {
   return CITATION_STYLES.find((s) => s.id === style)?.label ?? 'ABNT';
 }

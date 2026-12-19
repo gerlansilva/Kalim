@@ -1,3 +1,4 @@
+import { looksScanned, ocrPageContent } from './ocr';
 import { pdfjs } from './pdfjs';
 import { extractDoisFromText } from './util';
 import { parseArticle, type PdfLine, type ParsedArticle } from './pdfparse';
@@ -91,7 +92,15 @@ export async function extractPdfInfo(file: File): Promise<PdfInfo> {
       const batch = await Promise.all(
         pages.slice(start, start + BATCH).map(async (i) => {
           const page = await doc.getPage(i);
-          const content = await page.getTextContent();
+          let content: any = await page.getTextContent();
+          // PDF escaneado: lê as duas primeiras páginas por OCR para achar DOI e título.
+          if (i <= max && looksScanned(content)) {
+            try {
+              content = await ocrPageContent(page, `import:${file.name}:${file.size}`);
+            } catch {
+              // sem internet para baixar o motor de OCR: segue sem texto
+            }
+          }
           const items = (content.items as Array<{ str?: string; transform?: number[]; height?: number; width?: number }>) ?? [];
           const pageWidth = (page.view?.[2] ?? 0) - (page.view?.[0] ?? 0);
           return { i, items, pageWidth };

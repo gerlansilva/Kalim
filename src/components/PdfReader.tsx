@@ -1,3 +1,4 @@
+import { looksScanned, pageContentWithOcr, ocrPageContent, hasOcrCache } from '../lib/ocr';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { splitReferences } from '../lib/pdfparse';
 import { pdfjs } from '../lib/pdfjs';
@@ -689,7 +690,7 @@ function CommentCard({
         <textarea
           className="pv-card-input"
           autoFocus
-          rows={3}
+          rows={4}
           value={text}
           placeholder="Adicionar comentário"
           onChange={(e) => setText(e.target.value)}
@@ -749,6 +750,8 @@ interface PageViewProps {
   onActivate: (id: string | null) => void;
   showComments: boolean;
   names: CategoryNames;
+  getContent: (page: any) => Promise<any>;
+  onShowComments: () => void;
 }
 
 /** Uma página do PDF: canvas + camada de texto + marcações + anotações vetoriais. Só é desenhada perto da área visível. */
@@ -776,6 +779,8 @@ function PdfPageView({
   onActivate,
   showComments,
   names,
+  getContent,
+  onShowComments,
 }: PageViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -788,6 +793,16 @@ function PdfPageView({
   const [noteEdit, setNoteEdit] = useState<NoteEditState | null>(null);
   const [cardEditId, setCardEditId] = useState<string | null>(null);
   const [cardMenuId, setCardMenuId] = useState<string | null>(null);
+  const [hlBar, setHlBar] = useState<{ id: string; sub: 'style' | 'color' | null } | null>(null);
+  useEffect(() => {
+    if (!hlBar) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t?.closest?.('.pv-hl-bar')) setHlBar(null);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [hlBar]);
 
   useLayoutEffect(() => {
     registerEl(pageNumber, wrapRef.current);
@@ -837,7 +852,7 @@ function PdfPageView({
         renderTask = page.render({ canvas, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
         await renderTask.promise;
         if (cancelled) return;
-        const textContent = await page.getTextContent();
+        const textContent = await getContent(page);
         if (cancelled) return;
         textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: layer, viewport });
         await textLayer.render();
@@ -864,7 +879,7 @@ function PdfPageView({
         /* ignora */
       }
     };
-  }, [doc, pageNumber, scale, near, find, refs]);
+  }, [doc, pageNumber, scale, near, find, refs, getContent]);
 
   const handleMouseUp = useCallback(() => {
     const layer = layerRef.current;
@@ -1104,7 +1119,7 @@ function PdfPageView({
     let floor = 0;
     return list.map((ann) => {
       const note = (ann.note ?? '').trim();
-      const h = cardEditId === ann.id ? 128 : 52 + Math.max(0, Math.ceil(note.length / 30) - 1) * 19;
+      const h = cardEditId === ann.id ? 112 : 92 + Math.max(0, Math.ceil(note.length / 28) - 3) * 19;
       const top = Math.max(ann.rects[0].y * size.h - 4, floor);
       floor = top + h + 8;
       return { ann, top };
@@ -1141,11 +1156,24 @@ function PdfPageView({
         ref={layerRef}
         onMouseUp={handleMouseUp}
         onClick={(e) => {
-          const link = (e.target as HTMLElement).closest?.('.cite-link') as HTMLElement | null;
-          if (!link || !onCite) return;
           const sel = window.getSelection();
           if (sel && !sel.isCollapsed) return;
-          onCite(Number(link.dataset.ref));
+          const link = (e.target as HTMLElement).closest?.('.cite-link') as HTMLElement | null;
+          if (link && onCite) {
+            onCite(Number(link.dataset.ref));
+            return;
+          }
+          const box = wrapRef.current?.getBoundingClientRect();
+          if (!box || tool !== 'select') return;
+          const nx = (e.clientX - box.left) / box.width;
+          const ny = (e.clientY - box.top) / box.height;
+          const hit = markups.find((a) => a.rects.some((r) => nx >= r.x && nx <= r.x + r.w && ny >= r.y && ny <= r.y + r.h));
+          if (hit) {
+            onActivate(hit.id);
+            setHlBar({ id: hit.id, sub: null });
+          } else {
+            setHlBar(null);
+          }
         }}
       />
       <svg className="pdf-vectors" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
@@ -1257,6 +1285,57 @@ function PdfPageView({
             </button>
           );
         })}
+        {hlBar && (() => {
+          const ann = markups.find((a) => a.id === hlBar.id);
+          if (!ann || !ann.rects.length) return null;
+          const last = ann.rects[ann.rects.length - 1];
+          const first = ann.rects[0];
+          const cur = COLORS.find((c) => c.id === ann.color);
+          const styleItem = MARKUP_MENU.find((m) => m.id === (ann.style ?? 'highlight')) ?? MARKUP_MENU[0];
+          return (
+            <div
+              className="pv-hl-bar"
+              style={{ left: `${Math.min(first.x, 0.5) * 100}%`, top: `calc(${(last.y + last.h) * 100}% + 8px)` }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onMouseUp={(e) => e.stopPropagation()}
+            >
+              <div className="pv-hl-row">
+                <button type="button" title="Comentar" aria-label="Comentar" onClick={() => { onShowComments(); setCardEditId(ann.id); setHlBar(null); }}>
+                  <Icon name="comment" size={20} />
+                </button>
+                <button type="button" title="Estilo da marcação" aria-label="Estilo da marcação" className={hlBar.sub === 'style' ? 'on' : ''} onClick={() => setHlBar({ id: ann.id, sub: hlBar.sub === 'style' ? null : 'style' })}>
+                  <Icon name={styleItem.icon} size={20} />
+                </button>
+                <button type="button" title="Cor" aria-label="Cor" className={hlBar.sub === 'color' ? 'on' : ''} onClick={() => setHlBar({ id: ann.id, sub: hlBar.sub === 'color' ? null : 'color' })}>
+                  <span className="pv-hl-sw" style={{ background: cur?.soft }} />
+                </button>
+                <span className="pv-hl-sep" />
+                <button type="button" title="Excluir marcação" aria-label="Excluir marcação" onClick={() => { setHlBar(null); onDelete(ann.id); }}>
+                  <Icon name="trash" size={20} />
+                </button>
+              </div>
+              {hlBar.sub === 'style' && (
+                <div className="pv-hl-sub">
+                  {MARKUP_MENU.map((m) => (
+                    <button key={m.id} type="button" className={m.id === styleItem.id ? 'on' : ''} title={m.label} aria-label={m.label} onClick={() => { onUpdate(ann.id, { style: m.id }); setHlBar({ id: ann.id, sub: null }); }}>
+                      <Icon name={m.icon} size={20} />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {hlBar.sub === 'color' && (
+                <div className="pv-hl-sub">
+                  {COLORS.map((c) => (
+                    <button key={c.id} type="button" className={c.id === ann.color ? 'on' : ''} title={names[c.id]} aria-label={names[c.id]} onClick={() => { onUpdate(ann.id, { color: c.id }); setHlBar({ id: ann.id, sub: null }); }}>
+                      <span className="pv-hl-sw" style={{ background: c.soft }} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {cards.map(({ ann, top }) => (
           <CommentCard
             key={'card-' + ann.id}
@@ -1356,6 +1435,26 @@ export function PdfViewer({
   const [showComments, setShowComments] = useState<boolean>(() => {
     try { return localStorage.getItem('kalim_show_comments') !== '0'; } catch { return true; }
   });
+  const ocrKey = 'kalim_ocr_' + attachment.id;
+  const [ocrOn, setOcrOn] = useState<boolean>(() => {
+    try { return localStorage.getItem(ocrKey) === '1'; } catch { return false; }
+  });
+  const [scanned, setScanned] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
+  const ocrRunRef = useRef(0);
+  const ocrOnRef = useRef(ocrOn);
+  ocrOnRef.current = ocrOn;
+  useEffect(() => {
+    try { setOcrOn(localStorage.getItem(ocrKey) === '1'); } catch { setOcrOn(false); }
+    setScanned(false);
+    setOcrProgress(null);
+    ocrRunRef.current += 1;
+  }, [ocrKey]);
+  const getContent = useCallback((page: any) => pageContentWithOcr(page, attachment.id, ocrOn), [attachment.id, ocrOn]);
+  const showCommentsOn = useCallback(() => {
+    setShowComments(true);
+    try { localStorage.setItem('kalim_show_comments', '1'); } catch { /* ignora */ }
+  }, []);
   const toggleComments = useCallback(() => {
     setShowComments((v) => {
       try { localStorage.setItem('kalim_show_comments', v ? '0' : '1'); } catch { /* ignora */ }
@@ -1488,6 +1587,16 @@ export function PdfViewer({
         }
         setDoc(d);
         setLoading(false);
+        try {
+          const probe = Math.min(d.numPages, 3);
+          let empty = 0;
+          for (let n = 1; n <= probe; n++) {
+            if (looksScanned(await (await d.getPage(n)).getTextContent())) empty += 1;
+          }
+          if (!cancelled) setScanned(empty === probe);
+        } catch {
+          // ignora
+        }
       } catch (e) {
         if (!cancelled) {
           setError(e instanceof Error ? e.message : 'Não foi possível abrir o PDF.');
@@ -1557,7 +1666,7 @@ export function PdfViewer({
       if (!page) {
         const probe = foldForSearch(text).replace(/\s+/g, ' ').slice(0, 40);
         for (let n = doc.numPages; n >= 1 && !page; n--) {
-          const tc = await (await doc.getPage(n)).getTextContent();
+          const tc = await getContent(await doc.getPage(n));
           if (foldForSearch(tc.items.map((it: any) => it.str).join(' ')).replace(/\s+/g, ' ').includes(probe)) page = n;
         }
       }
@@ -1565,7 +1674,7 @@ export function PdfViewer({
       setCiteFlash({ page, text });
       goToPage(page);
     },
-    [doc, references, refPages, goToPage],
+    [doc, references, refPages, goToPage, getContent],
   );
 
   /* A página atual acompanha a rolagem. */
@@ -1627,7 +1736,7 @@ export function PdfViewer({
     const cached = cache.get(pageNumber);
     if (cached != null) return cached;
     const page = await targetDoc.getPage(pageNumber);
-    const content = await page.getTextContent();
+    const content = await getContent(page);
     let out = '';
     for (const item of (content.items ?? []) as Array<{ str?: string; hasEOL?: boolean }>) {
       if (typeof item.str !== 'string') continue;
@@ -1637,7 +1746,38 @@ export function PdfViewer({
     const text = out.replace(/[ \t]+/g, ' ').trim();
     cache.set(pageNumber, text);
     return text;
-  }, []);
+  }, [getContent]);
+
+
+  /* OCR: liga o reconhecimento e processa todas as páginas em segundo plano (resultado fica guardado no navegador). */
+  useEffect(() => {
+    pageTextCacheRef.current = new Map();
+  }, [ocrOn]);
+  const startOcr = useCallback(async () => {
+    if (!doc) return;
+    try { localStorage.setItem(ocrKey, '1'); } catch { /* ignora */ }
+    setOcrOn(true);
+    const run = ++ocrRunRef.current;
+    const total = doc.numPages;
+    setOcrProgress({ done: 0, total });
+    let done = 0;
+    try {
+      for (let n = 1; n <= total; n++) {
+        if (ocrRunRef.current !== run) return;
+        const page = await doc.getPage(n);
+        if (!(await hasOcrCache(attachment.id, n)) && looksScanned(await page.getTextContent())) {
+          await ocrPageContent(page, attachment.id);
+        }
+        done += 1;
+        setOcrProgress({ done, total });
+      }
+      flash('Texto reconhecido em todas as páginas');
+    } catch (e) {
+      flash('Não foi possível fazer o OCR. Confira a conexão com a internet.');
+    } finally {
+      if (ocrRunRef.current === run) setOcrProgress(null);
+    }
+  }, [doc, attachment.id, ocrKey, flash]);
 
   const runPdfSearch = useCallback(
     async (rawTerm?: string) => {
@@ -2190,6 +2330,19 @@ export function PdfViewer({
           </button>
         </div>
         <div className="pdf-tb-right">
+          {(scanned || ocrOn) && (
+            <button
+              type="button"
+              className={'pdf-tb-btn pv-ocr-btn' + (ocrOn ? ' on' : '')}
+              onClick={() => void startOcr()}
+              disabled={!!ocrProgress}
+              title={ocrProgress ? `Reconhecendo texto… ${ocrProgress.done}/${ocrProgress.total}` : ocrOn ? 'Reconhecer o texto das páginas que faltam (OCR)' : 'Este PDF parece escaneado: reconhecer o texto (OCR)'}
+              aria-label="Reconhecer texto (OCR)"
+            >
+              <Icon name="text" size={18} />
+              {ocrProgress && <span className="pv-ocr-count">{ocrProgress.done}/{ocrProgress.total}</span>}
+            </button>
+          )}
           <button type="button" className="pdf-tb-btn" onClick={openSearch} title="Buscar no documento (⌘F)" aria-label="Buscar no documento">
             <Icon name="search" size={18} />
           </button>
@@ -2441,6 +2594,8 @@ export function PdfViewer({
                     onActivate={activate}
                     showComments={showComments}
                     names={names}
+                    getContent={getContent}
+                    onShowComments={showCommentsOn}
                     popover={
                       pending && pending.page === n ? (
                         <div className="pdf-popover" style={{ left: pending.left, top: pending.top }} role="dialog" aria-label="Marcar seleção">

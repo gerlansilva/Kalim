@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { Attachment, Item, ItemType } from '../types';
+import type { Attachment, Author, Item, ItemType } from '../types';
 import {
   CITATION_STYLES,
   bibtexForItem,
@@ -24,6 +24,13 @@ import {
   tagColorIndex,
   uniqueStrings,
 } from '../lib/util';
+import {
+  authorLabel,
+  preserveAuthorDetails,
+  renameLibraryValue,
+  renameListValue,
+  type RenameKind,
+} from '../lib/tags';
 import { Icon } from './Icon';
 
 const ITEM_TYPES: ItemType[] = [
@@ -130,6 +137,10 @@ interface TagFieldProps {
   suggestions?: string[];
   /** Dentro de uma seção que já tem título (ex.: Pastas), não repete o rótulo. */
   hideLabel?: boolean;
+  /** Quando definido, cada chip pode ser renomeado em toda a biblioteca. */
+  onRename?: (from: string, to: string) => void;
+  /** Texto do campo vazio (padrão "+"). */
+  placeholder?: string;
 }
 
 function RefList({
@@ -199,13 +210,33 @@ function TagField({
   splitPattern = /[;\n]+/,
   suggestions,
   hideLabel = false,
+  onRename,
+  placeholder = '+',
 }: TagFieldProps) {
   const [text, setText] = useState('');
+  const [renaming, setRenaming] = useState<{ old: string; value: string } | null>(null);
+  const cancelRenameRef = useRef(false);
   const listId = useId();
   const commit = () => {
     const parts = text.split(splitPattern).map((x) => x.trim()).filter(Boolean);
     if (parts.length) onChange(uniqueStrings([...values, ...parts]));
     setText('');
+  };
+  const startRename = (v: string) => {
+    cancelRenameRef.current = false;
+    setRenaming({ old: v, value: display ? display(v) : v });
+  };
+  const commitRename = () => {
+    const cur = renaming;
+    setRenaming(null);
+    if (!cur) return;
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      return;
+    }
+    const next = cur.value.replace(/\s+/g, ' ').trim();
+    if (!next || next === cur.old) return;
+    onRename?.(cur.old, next);
   };
   const commaSplits = splitPattern.source.includes(',');
   return (
@@ -214,6 +245,31 @@ function TagField({
       <div className="tagfield-chips">
         {values.map((v) => {
           const on = isFilterActive?.(field, v);
+          if (renaming?.old === v) {
+            return (
+              <span className="tchip editing" key={v}>
+                <input
+                  className="tchip-input"
+                  autoFocus
+                  value={renaming.value}
+                  aria-label={`Novo nome para ${v}`}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setRenaming({ old: v, value: e.target.value })}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      cancelRenameRef.current = true;
+                      setRenaming(null);
+                    }
+                  }}
+                />
+              </span>
+            );
+          }
           return (
             <span className={'tchip' + (on ? ' on' : '')} key={v}>
               <button
@@ -221,9 +277,21 @@ function TagField({
                 className="tchip-label"
                 title={on ? 'Remover filtro' : onToggleFilter ? 'Filtrar a biblioteca' : display ? display(v) : v}
                 onClick={() => onToggleFilter?.(field, v)}
+                onDoubleClick={() => onRename && startRename(v)}
               >
                 {display ? display(v) : v}
               </button>
+              {editable && onRename && (
+                <button
+                  type="button"
+                  className="tchip-edit"
+                  aria-label={`Renomear ${v}`}
+                  title="Renomear em toda a biblioteca"
+                  onClick={() => startRename(v)}
+                >
+                  <Icon name="edit" size={10} />
+                </button>
+              )}
               {editable && (
                 <button type="button" className="tchip-x" aria-label={`Remover ${v}`} title={`Remover ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
                   <Icon name="x" size={11} />
@@ -236,7 +304,7 @@ function TagField({
           <input
             className="tagfield-input"
             value={text}
-            placeholder="+"
+            placeholder={placeholder}
             aria-label={label}
             list={suggestions?.length ? listId : undefined}
             onChange={(e) => setText(e.target.value)}
@@ -286,6 +354,8 @@ interface ItemDetailProps {
   embedded?: boolean;
   folders?: string[];
   onToast?: (kind: 'success' | 'error' | 'info', text: string) => void;
+  /** Renomeia autor/palavra-chave/tag/IES/país em toda a biblioteca. */
+  onRenameValue?: (kind: RenameKind, from: string, to: string) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
   onPrev?: () => void;
@@ -314,6 +384,7 @@ export function ItemDetail({
   embedded = false,
   folders = [],
   onToast,
+  onRenameValue,
   hasPrev = false,
   hasNext = false,
   onPrev,
@@ -325,6 +396,8 @@ export function ItemDetail({
   const [tagsText, setTagsText] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [renamingTag, setRenamingTag] = useState<{ old: string; value: string } | null>(null);
+  const cancelTagRenameRef = useRef(false);
   const [enriching, setEnriching] = useState(false);
   const [citeStyle, setCiteStyle] = useState<CitationStyle>(() => {
     try {
@@ -381,7 +454,7 @@ export function ItemDetail({
     return {
       ...d,
       title: cleanText(d.title),
-      authors: textToAuthors(aText),
+      authors: preserveAuthorDetails(textToAuthors(aText), d.authors ?? []),
       keywords: textToKeywords(kText),
       tags: textToKeywords(tText),
       annotations: d.annotations ?? [],
@@ -512,7 +585,7 @@ export function ItemDetail({
   }
 
   const enriched = Boolean(item.enrichedAt);
-  const liveAuthors = textToAuthors(authorsText);
+  const liveAuthors = preserveAuthorDetails(textToAuthors(authorsText), draft.authors ?? []);
   const tags = textToKeywords(tagsText);
   const isImportant = tags.includes('importante');
   function toggleImportantDraft() {
@@ -542,6 +615,68 @@ export function ItemDetail({
     const next = uniqueStrings([...textToKeywords(tagsText), ...parts]);
     setTagsText(keywordsToText(next));
     touch();
+  }
+
+  function renameAuthorTag(from: string, to: string) {
+    if (!draft) return;
+    const target = cleanText(to);
+    if (!target || target === from) return;
+    const before = preserveAuthorDetails(textToAuthors(authorsText), draft.authors ?? []);
+    const renamed = renameLibraryValue([{ ...draft, authors: before }], 'author', from, target)[0];
+    const authors = renamed.authors ?? before;
+    setAuthorsText(authorsToText(authors));
+    patch({ authors });
+    onRenameValue?.('author', from, target);
+  }
+
+  function renameKeywordTag(from: string, to: string) {
+    const target = cleanText(to);
+    if (!target || target === from) return;
+    const res = renameListValue(textToKeywords(kwText), from, target);
+    if (!res.changed) return;
+    setKwText(keywordsToText(res.list));
+    onRenameValue?.('keyword', from, target);
+    touch();
+  }
+
+  function renameTagChip(from: string, to: string) {
+    const target = cleanText(to);
+    if (!target || target === from) return;
+    const res = renameListValue(textToKeywords(tagsText), from, target);
+    if (!res.changed) return;
+    setTagsText(keywordsToText(res.list));
+    onRenameValue?.('tag', from, target);
+    touch();
+  }
+
+  function commitTagRename() {
+    const cur = renamingTag;
+    setRenamingTag(null);
+    if (!cur) return;
+    if (cancelTagRenameRef.current) {
+      cancelTagRenameRef.current = false;
+      return;
+    }
+    const next = cur.value.replace(/\s+/g, ' ').trim();
+    if (next && next !== cur.old) renameTagChip(cur.old, next);
+  }
+
+  function renameMeta(kind: 'institution' | 'country', from: string, to: string) {
+    if (!draft) return;
+    const target = cleanText(to);
+    if (!target || target === from) return;
+    const before = { ...draft, authors: preserveAuthorDetails(textToAuthors(authorsText), draft.authors ?? []) };
+    const next = renameLibraryValue([before], kind, from, target)[0];
+    setDraft((d) => (d ? { ...d, institutions: next.institutions, countries: next.countries, authors: next.authors } : d));
+    onRenameValue?.(kind, from, target);
+    touch();
+  }
+
+  /** Edita IES ou país de um autor específico (mantém os demais campos do autor). */
+  function setAuthorMeta(index: number, p: Partial<Author>) {
+    if (!draft) return;
+    const base = preserveAuthorDetails(textToAuthors(authorsText), draft.authors ?? []);
+    patch({ authors: base.map((a, i) => (i === index ? { ...a, ...p } : a)) });
   }
 
   function changeCiteStyle(next: CitationStyle) {
@@ -665,6 +800,11 @@ export function ItemDetail({
                 {draft.source ? <i>{draft.source}</i> : null}
               </span>
             )}
+            {draft.citedByCount != null && (
+              <span className="d-cites" title="Número de citações do documento (OpenAlex/Crossref)">
+                <Icon name="quote" size={12} /> {draft.citedByCount} {draft.citedByCount === 1 ? 'citação' : 'citações'}
+              </span>
+            )}
           </div>
           <div className="cite-bar" role="group" aria-label="Copiar referência">
             <select
@@ -738,12 +878,54 @@ export function ItemDetail({
                 <TagField
                   field="autor"
                   label="Autores"
-                  values={authorsText.split('\n').map((x) => x.trim()).filter(Boolean)}
+                  values={liveAuthors.map(authorLabel)}
                   onChange={(v) => { setAuthorsText(v.join('\n')); touch(); }}
                   onToggleFilter={onToggleFilter}
                   isFilterActive={isFilterActive}
+                  onRename={renameAuthorTag}
                 />
               </div>
+              {liveAuthors.length > 0 && (
+                <div className="span2 author-meta" aria-label="IES e país por autor">
+                  {liveAuthors.map((a, idx) => {
+                    const label = authorLabel(a);
+                    return (
+                      <div className="am-row" key={`${label}-${idx}`}>
+                        <div className="am-name" title={label}>{label}</div>
+                        <div className="am-fields">
+                          <div className="am-field">
+                            <span className="am-lbl">IES</span>
+                            <TagField
+                              field="ies"
+                              label={`IES de ${label}`}
+                              hideLabel
+                              placeholder="+ IES"
+                              values={a.institutions ?? []}
+                              onChange={(v) => setAuthorMeta(idx, { institutions: v })}
+                              onToggleFilter={onToggleFilter}
+                              isFilterActive={isFilterActive}
+                            />
+                          </div>
+                          <div className="am-field">
+                            <span className="am-lbl">País</span>
+                            <TagField
+                              field="pais"
+                              label={`País de ${label}`}
+                              hideLabel
+                              placeholder="+ país"
+                              values={a.countries ?? []}
+                              display={(c) => countryName(c) || c}
+                              onChange={(v) => setAuthorMeta(idx, { countries: v })}
+                              onToggleFilter={onToggleFilter}
+                              isFilterActive={isFilterActive}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <label>
                 <span>Ano</span>
                 <input
@@ -820,6 +1002,7 @@ export function ItemDetail({
                   onToggleFilter={onToggleFilter}
                   isFilterActive={isFilterActive}
                   splitPattern={/[;,\n]+/}
+                  onRename={renameKeywordTag}
                 />
               </div>
               {(draft.institutions?.length ?? 0) > 0 && (
@@ -831,6 +1014,7 @@ export function ItemDetail({
                     onChange={(v) => patch({ institutions: v })}
                     onToggleFilter={onToggleFilter}
                     isFilterActive={isFilterActive}
+                    onRename={(from, to) => renameMeta('institution', from, to)}
                   />
                 </div>
               )}
@@ -844,6 +1028,7 @@ export function ItemDetail({
                     onChange={(v) => patch({ countries: v })}
                     onToggleFilter={onToggleFilter}
                     isFilterActive={isFilterActive}
+                    onRename={(from, to) => renameMeta('country', from, to)}
                   />
                 </div>
               )}
@@ -1082,19 +1267,54 @@ export function ItemDetail({
               <div className="tag-edit">
                 <div className="tag-chips">
                   {tags.map((t) => (
-                    <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
-                      {t}
-                      <button
-                        type="button"
-                        aria-label={`Remover tag ${t}`}
-                        onClick={() => {
-                          setTagsText(keywordsToText(tags.filter((x) => x !== t)));
-                          touch();
-                        }}
-                      >
-                        <Icon name="x" size={10} />
-                      </button>
-                    </span>
+                    renamingTag?.old === t ? (
+                      <span className="tag-chip editing" key={t}>
+                        <input
+                          className="tag-chip-input"
+                          autoFocus
+                          value={renamingTag.value}
+                          aria-label={`Novo nome para a tag ${t}`}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setRenamingTag({ old: t, value: e.target.value })}
+                          onBlur={commitTagRename}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelTagRenameRef.current = true;
+                              setRenamingTag(null);
+                            }
+                          }}
+                        />
+                      </span>
+                    ) : (
+                      <span className={'tag-chip tag-c' + tagColorIndex(t)} key={t}>
+                        {t}
+                        <button
+                          type="button"
+                          aria-label={`Renomear tag ${t}`}
+                          title="Renomear em toda a biblioteca"
+                          onClick={() => {
+                            cancelTagRenameRef.current = false;
+                            setRenamingTag({ old: t, value: t });
+                          }}
+                        >
+                          <Icon name="edit" size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remover tag ${t}`}
+                          onClick={() => {
+                            setTagsText(keywordsToText(tags.filter((x) => x !== t)));
+                            touch();
+                          }}
+                        >
+                          <Icon name="x" size={10} />
+                        </button>
+                      </span>
+                    )
                   ))}
                   <input
                     className="tag-input"

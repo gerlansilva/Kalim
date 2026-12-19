@@ -413,6 +413,11 @@ describe('enriquecimento', () => {
     expect(out.subjects).toContain('Strategy and Management');
     expect(out.institutions).toEqual(['University of Ljubljana']);
     expect(out.countries).toEqual(['SI']);
+    // IES e país também ficam em cada autor (OpenAlex completa os nomes da Crossref).
+    expect(out.authors[0].institutions).toEqual(['University of Ljubljana']);
+    expect(out.authors[0].countries).toEqual(['SI']);
+    expect(out.authors[1].institutions).toEqual(['University of Ljubljana']);
+    expect(out.authors[1].countries).toEqual(['SI']);
     expect(out.references).toEqual(['ref A', 'ref B']);
     expect(out.tags).toEqual(['pessoal']);
     expect(out.notes).toBe('minha nota');

@@ -92,13 +92,39 @@ export function openalexAuthors(w: any): Author[] {
   for (const a of list) {
     const name = cleanText(a?.author?.display_name || a?.raw_author_name || '');
     if (!name) continue;
+    let author: Author;
     if (name.includes(',')) {
       const [family, ...rest] = name.split(',');
-      out.push(makeAuthor(name, rest.join(',').trim(), family.trim()));
+      author = makeAuthor(name, rest.join(',').trim(), family.trim());
     } else {
       const split = splitFullName(name);
-      out.push(makeAuthor(name, split.given, split.family));
+      author = makeAuthor(name, split.given, split.family);
     }
+    // IES e país por autor (metadados objetivos do OpenAlex).
+    const institutions: string[] = [];
+    const countries: string[] = [];
+    const affiliations: string[] = [];
+    for (const inst of Array.isArray(a?.institutions) ? a.institutions : []) {
+      const instName = cleanText(inst?.display_name);
+      const cc = cleanText(inst?.country_code).toUpperCase();
+      if (instName) institutions.push(instName);
+      if (cc) countries.push(cc);
+    }
+    for (const cc of Array.isArray(a?.countries) ? a.countries : []) {
+      const s = cleanText(cc).toUpperCase();
+      if (s) countries.push(s);
+    }
+    for (const raw of Array.isArray(a?.raw_affiliation_strings) ? a.raw_affiliation_strings : []) {
+      const s = cleanText(raw);
+      if (s) affiliations.push(s);
+    }
+    const institutionsOut = Array.from(new Set(institutions));
+    const countriesOut = Array.from(new Set(countries));
+    const affiliationsOut = Array.from(new Set(affiliations));
+    if (institutionsOut.length) author.institutions = institutionsOut;
+    if (countriesOut.length) author.countries = countriesOut;
+    if (affiliationsOut.length) author.affiliations = affiliationsOut;
+    out.push(author);
   }
   return out;
 }

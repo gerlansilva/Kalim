@@ -13,6 +13,12 @@ export interface Author {
   name: string;
   given?: string;
   family?: string;
+  /** IES/instituições do autor (OpenAlex ou edição manual). */
+  institutions?: string[];
+  /** Países do autor (código ISO alpha-2 ou nome). */
+  countries?: string[];
+  /** Vínculos completos do autor como vieram da fonte (ex.: afiliação Crossref/OpenAlex). */
+  affiliations?: string[];
 }
 
 export interface Attachment {

@@ -15,6 +15,7 @@ import { MatrixView } from './components/MatrixView';
 import { WriteView } from './components/WriteView';
 import { ConflictModal, ConnectModal, DeleteModal, ExportModal, SettingsModal } from './components/Modals';
 import { updateFolderFichamento } from './lib/fichamento';
+import { renameLibraryValue, renameSearchField, type RenameKind } from './lib/tags';
 import {
   deleteFolderInLibrary,
   folderRenameTarget,
@@ -154,6 +155,7 @@ export default function App() {
   const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'connect' | null>(null);
   const [metaModal, setMetaModal] = useState<{ item: Item; mode: 'edit' | 'create' } | null>(null);
   const [newTagOpen, setNewTagOpen] = useState(false);
+  const [renamingTag, setRenamingTag] = useState<string | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
   const [centerTab, setCenterTab] = useState<'library' | 'write'>('library');
@@ -1238,6 +1240,23 @@ export default function App() {
     [commit],
   );
 
+  /** Renomeia autor, palavra-chave, tag, IES ou país em toda a biblioteca. */
+  const renameValue = useCallback(
+    async (kind: RenameKind, from: string, to: string) => {
+      const fromText = from.trim();
+      const target = to.trim();
+      if (!fromText || !target || fromText === target) return;
+      const field = renameSearchField(kind);
+      const oldTok = `${field}:"${fromText.replace(/"/g, '')}"`;
+      const newTok = `${field}:"${target.replace(/"/g, '')}"`;
+      setQuery((q) => (q.includes(oldTok) ? q.split(oldTok).join(newTok) : q));
+      if (kind === 'tag') setTagFilter((cur) => (cur === fromText ? target : cur));
+      await commit((lib) => ({ ...lib, items: renameLibraryValue(lib.items, kind, fromText, target) }));
+      toast('success', `“${fromText}” renomeado para “${target}” em toda a biblioteca.`);
+    },
+    [commit, toast],
+  );
+
   const updateFichamento = useCallback(
     (path: string, updater: (current: FolderFichamento) => FolderFichamento) => {
       const stamp = nowIso();
@@ -2228,21 +2247,55 @@ export default function App() {
               {topTags.length > 0 ? (
                 <div className="tag-list">
                   {topTags.map(([tag, n]) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className={'tag-row tag-c' + tagColorIndex(tag) + (tagFilter === tag ? ' on' : '')}
-                      onClick={() => {
-                        setTagFilter(tagFilter === tag ? null : tag);
-                        setNetQuery('');
-                        setCenterTab('library');
-                        setSideOpen(false);
-                      }}
-                      title={`Filtrar por “${tag}”`}
-                    >
-                      <span><i className="tag-dot" /> {tag}</span>
-                      <em>{n}</em>
-                    </button>
+                    renamingTag === tag ? (
+                      <input
+                        key={tag}
+                        autoFocus
+                        className="tag-rename-input"
+                        defaultValue={tag}
+                        aria-label={`Novo nome para a tag ${tag}`}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onBlur={() => setRenamingTag(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setRenamingTag(null);
+                            return;
+                          }
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const value = e.currentTarget.value.trim();
+                            setRenamingTag(null);
+                            if (value && value !== tag) void renameValue('tag', tag, value);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <div className={'tag-pill tag-c' + tagColorIndex(tag)} key={tag}>
+                        <button
+                          type="button"
+                          className={'tag-row tag-c' + tagColorIndex(tag) + (tagFilter === tag ? ' on' : '')}
+                          onClick={() => {
+                            setTagFilter(tagFilter === tag ? null : tag);
+                            setNetQuery('');
+                            setCenterTab('library');
+                            setSideOpen(false);
+                          }}
+                          title={`Filtrar por “${tag}” · clique no lápis para renomear`}
+                        >
+                          <span><i className="tag-dot" /> {tag}</span>
+                          <em>{n}</em>
+                        </button>
+                        <button
+                          type="button"
+                          className="tag-pencil"
+                          title={`Renomear tag “${tag}” em toda a biblioteca`}
+                          aria-label={`Renomear tag ${tag}`}
+                          onClick={() => setRenamingTag(tag)}
+                        >
+                          <Icon name="edit" size={11} />
+                        </button>
+                      </div>
+                    )
                   ))}
                 </div>
               ) : (
@@ -2685,6 +2738,11 @@ export default function App() {
                         {it.source && <span className="meta-source" title={it.source}>{it.source}</span>}
                         {it.year != null && <span className="meta-year">{it.year}</span>}
                         <span className="meta-type">{itemTypeLabel(it.itemType)}</span>
+                        {it.citedByCount != null && (
+                          <span className="meta-cites" title="Número de citações do documento (OpenAlex/Crossref)">
+                            {it.citedByCount} {it.citedByCount === 1 ? 'citação' : 'citações'}
+                          </span>
+                        )}
                         <button
                           type="button"
                           className="row-labels-btn"
@@ -3110,6 +3168,7 @@ export default function App() {
           onFetchMetadata={fetchMetadataForModal}
           onOpenAttachment={metaModal.mode === 'edit' ? openAttachment : undefined}
           onToast={toast}
+          onRenameValue={(kind, from, to) => void renameValue(kind, from, to)}
         />
       )}
       {modal === 'export' && (
@@ -3222,6 +3281,7 @@ export default function App() {
                     isFilterActive={isFilterActive}
                     folders={folders}
                     onToast={toast}
+                    onRenameValue={(kind, from, to) => void renameValue(kind, from, to)}
                   />
                 }
                 onClose={() => closeDocsWhere((x) => docKey(x) === docKey(viewer))}

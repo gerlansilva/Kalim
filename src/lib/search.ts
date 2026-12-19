@@ -289,9 +289,16 @@ function fieldText(item: Item, field: SearchField): string {
     case 'kw':
       return [...(item.keywords ?? []), ...(item.keywordsPlus ?? [])].join(' ; ');
     case 'ies':
-      return [...(item.institutions ?? []), ...(item.affiliations ?? [])].join(' ; ');
+      return [
+        ...(item.institutions ?? []),
+        ...(item.affiliations ?? []),
+        ...(item.authors ?? []).flatMap((a) => [...(a.institutions ?? []), ...(a.affiliations ?? [])]),
+      ].join(' ; ');
     case 'pais':
-      return (item.countries ?? []).join(' ; ');
+      return [
+        ...(item.countries ?? []),
+        ...(item.authors ?? []).flatMap((a) => a.countries ?? []),
+      ].join(' ; ');
     case 'doi':
       return item.doi ?? '';
     case 'type':

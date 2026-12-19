@@ -21,6 +21,7 @@ import {
   openalexYear,
   resolveOpenAlexWorks,
 } from './openalex';
+import { mergeAuthorDetails } from './tags';
 import {
   cleanText,
   itemTypeFromString,
@@ -94,8 +95,12 @@ export function mergeEnriched(item: Item, input: MergeInput): Item {
 
   const crAuthors = cr ? crossrefAuthors(cr) : [];
   const oaAuthors = oa ? openalexAuthors(oa) : [];
-  if (crAuthors.length) base.authors = crAuthors;
-  else if (oaAuthors.length) base.authors = oaAuthors;
+  // Nomes da Crossref (ou OpenAlex) + IES/país do OpenAlex por autor, sem perder edições anteriores.
+  if (crAuthors.length || oaAuthors.length) {
+    const primary = crAuthors.length ? crAuthors : oaAuthors;
+    const secondary = crAuthors.length ? oaAuthors : [];
+    base.authors = mergeAuthorDetails(primary, secondary, item.authors ?? []);
+  }
 
   base.year = (cr ? crossrefYear(cr) : null) ?? (oa ? openalexYear(oa) : null) ?? item.year ?? null;
   base.source = (cr ? cleanText(Array.isArray(cr['container-title']) ? cr['container-title'][0] : cr['container-title']) : '') || (oa ? openalexSource(oa) : '') || item.source || '';

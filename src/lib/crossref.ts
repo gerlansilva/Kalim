@@ -62,11 +62,18 @@ export function crossrefAuthors(m: any): Author[] {
   const out: Author[] = [];
   for (const a of list) {
     if (!a) continue;
+    const affiliations = (Array.isArray(a.affiliation) ? a.affiliation : [])
+      .map((f: any) => cleanText(typeof f === 'string' ? f : f?.name))
+      .filter(Boolean);
+    let author: Author | null = null;
     if (a.family || a.given) {
-      out.push(makeAuthor(cleanText(a.name || [a.given, a.family].filter(Boolean).join(' ')), cleanText(a.given), cleanText(a.family)));
+      author = makeAuthor(cleanText(a.name || [a.given, a.family].filter(Boolean).join(' ')), cleanText(a.given), cleanText(a.family));
     } else if (a.name) {
-      out.push({ name: cleanText(a.name), family: cleanText(a.name), given: '' });
+      author = { name: cleanText(a.name), family: cleanText(a.name), given: '' };
     }
+    if (!author) continue;
+    if (affiliations.length) author.affiliations = Array.from(new Set(affiliations));
+    out.push(author);
   }
   return out;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Attachment, Item, ItemType } from '../types';
 import {
   CITATION_STYLES,
@@ -9,14 +9,21 @@ import {
 } from '../lib/citations';
 import {
   cleanText,
+  countryName,
   itemTypeLabel,
-  makeAuthor,
   normalizeDoi,
   nowIso,
-  splitFullName,
   tagColorIndex,
   uniqueStrings,
 } from '../lib/util';
+import {
+  authorKey,
+  authorLabel,
+  parseAuthorLabel,
+  preserveAuthorDetails,
+  renameLibraryValue,
+  type RenameKind,
+} from '../lib/tags';
 import { Icon } from './Icon';
 
 const ITEM_TYPES: ItemType[] = [
@@ -48,27 +55,6 @@ function publisherLabel(type: ItemType): string {
   if (type === 'preprint') return 'Repositório';
   if (type === 'webpage') return 'Site';
   return 'Editora';
-}
-
-function authorsToText(authors: Item['authors']): string {
-  return authors.map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.name)).join('\n');
-}
-
-function textToAuthors(text: string): Item['authors'] {
-  const out: Item['authors'] = [];
-  for (const raw of text.split('\n')) {
-    const line = cleanText(raw);
-    if (!line) continue;
-    if (line.includes(',')) {
-      const [family, ...rest] = line.split(',');
-      const given = rest.join(',').trim();
-      out.push(makeAuthor(line, given, family.trim()));
-    } else {
-      const sp = splitFullName(line);
-      out.push(makeAuthor(line, sp.given, sp.family));
-    }
-  }
-  return out;
 }
 
 /** Modelo vazio para "Criar manualmente", com todos os campos que o schema aceita. */
@@ -119,6 +105,8 @@ function ChipEditor({
   colored = false,
   placeholder,
   label,
+  onRename,
+  display,
 }: {
   values: string[];
   onChange: (next: string[]) => void;
@@ -126,8 +114,13 @@ function ChipEditor({
   colored?: boolean;
   placeholder: string;
   label: string;
+  /** Renomeia o valor em toda a biblioteca. */
+  onRename?: (from: string, to: string) => void;
+  display?: (value: string) => string;
 }) {
   const [text, setText] = useState('');
+  const [renaming, setRenaming] = useState<{ old: string; value: string } | null>(null);
+  const cancelRef = useRef(false);
   const listId = useId();
   const commit = () => {
     const parts = text
@@ -137,16 +130,66 @@ function ChipEditor({
     if (parts.length) onChange(uniqueStrings([...values, ...parts]));
     setText('');
   };
+  const startRename = (v: string) => {
+    cancelRef.current = false;
+    setRenaming({ old: v, value: display ? display(v) : v });
+  };
+  const commitRename = () => {
+    const cur = renaming;
+    setRenaming(null);
+    if (!cur) return;
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      return;
+    }
+    const next = cur.value.replace(/\s+/g, ' ').trim();
+    if (next && next !== cur.old) onRename?.(cur.old, next);
+  };
   return (
     <div className="meta-chip-editor">
       {values.map((v) => (
-        <span key={v} className={'meta-tag' + (colored ? ' tag-c' + tagColorIndex(v) : ' kw')}>
-          {colored && <i className="tag-dot" />}
-          {v}
-          <button type="button" aria-label={`Remover ${v}`} title={`Remover ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
-            <Icon name="x" size={10} />
-          </button>
-        </span>
+        renaming?.old === v ? (
+          <span key={v} className="meta-tag editing">
+            <input
+              className="meta-chip-rename"
+              autoFocus
+              value={renaming.value}
+              aria-label={`Novo nome para ${v}`}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setRenaming({ old: v, value: e.target.value })}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelRef.current = true;
+                  setRenaming(null);
+                }
+              }}
+            />
+          </span>
+        ) : (
+          <span key={v} className={'meta-tag' + (colored ? ' tag-c' + tagColorIndex(v) : ' kw')}>
+            {colored && <i className="tag-dot" />}
+            {display ? display(v) : v}
+            {onRename && (
+              <button
+                type="button"
+                className="meta-tag-edit"
+                aria-label={`Renomear ${v}`}
+                title="Renomear em toda a biblioteca"
+                onClick={() => startRename(v)}
+              >
+                <Icon name="edit" size={10} />
+              </button>
+            )}
+            <button type="button" aria-label={`Remover ${v}`} title={`Remover ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
+              <Icon name="x" size={10} />
+            </button>
+          </span>
+        )
       ))}
       <input
         className="meta-chip-input"
@@ -186,6 +229,8 @@ export interface MetadataModalProps {
   onFetchMetadata: (item: Item) => Promise<Item | null>;
   onOpenAttachment?: (item: Item, attachment: Attachment) => void;
   onToast?: (kind: 'success' | 'error' | 'info', text: string) => void;
+  /** Renomeia autor/palavra-chave/tag/IES/país em toda a biblioteca. */
+  onRenameValue?: (kind: RenameKind, from: string, to: string) => void;
 }
 
 export function MetadataModal({
@@ -197,9 +242,12 @@ export function MetadataModal({
   onFetchMetadata,
   onOpenAttachment,
   onToast,
+  onRenameValue,
 }: MetadataModalProps) {
   const [draft, setDraft] = useState<Item>(item);
-  const [authorsText, setAuthorsText] = useState(() => authorsToText(item.authors));
+  const [authorText, setAuthorText] = useState('');
+  const [renamingAuthor, setRenamingAuthor] = useState<{ index: number; old: string; value: string } | null>(null);
+  const cancelAuthorRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState('');
@@ -227,6 +275,59 @@ export function MetadataModal({
     if (error) setError('');
   }
 
+  /** Aplica a renomeação no item aberto e propaga para os demais itens da biblioteca. */
+  function renameValue(kind: RenameKind, from: string, to: string) {
+    const target = cleanText(to);
+    if (!target || target === from) return;
+    const cur: Item = { ...draft, authors: draft.authors ?? [] };
+    const next = renameLibraryValue([cur], kind, from, target)[0];
+    touch({
+      authors: next.authors,
+      keywords: next.keywords,
+      tags: next.tags,
+      institutions: next.institutions,
+      countries: next.countries,
+    });
+    onRenameValue?.(kind, from, target);
+  }
+
+  function setAuthors(next: Item['authors']) {
+    touch({ authors: next });
+  }
+
+  function addAuthors(raw: string) {
+    const lines = raw.split(/[\n;]+/).map((x) => cleanText(x)).filter(Boolean);
+    if (!lines.length) return;
+    const out = [...(draft.authors ?? [])];
+    const have = new Set(out.map((a) => authorKey(authorLabel(a))));
+    for (const line of lines) {
+      const parsed = parseAuthorLabel(line);
+      if (!parsed) continue;
+      const key = authorKey(authorLabel(parsed));
+      if (have.has(key)) continue;
+      have.add(key);
+      out.push(parsed);
+    }
+    setAuthors(out);
+    setAuthorText('');
+  }
+
+  function setAuthorField(index: number, p: Partial<Item['authors'][number]>) {
+    setAuthors((draft.authors ?? []).map((a, i) => (i === index ? { ...a, ...p } : a)));
+  }
+
+  function commitAuthorRename() {
+    const cur = renamingAuthor;
+    setRenamingAuthor(null);
+    if (!cur) return;
+    if (cancelAuthorRef.current) {
+      cancelAuthorRef.current = false;
+      return;
+    }
+    const next = cur.value.replace(/\s+/g, ' ').trim();
+    if (next && next !== cur.old) renameValue('author', cur.old, next);
+  }
+
   function buildFinal(): Item {
     const title = cleanText(draft.title);
     const doi = cleanText(draft.doi ?? '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
@@ -235,7 +336,7 @@ export function MetadataModal({
     return {
       ...draft,
       title,
-      authors: textToAuthors(authorsText),
+      authors: preserveAuthorDetails(draft.authors ?? [], item.authors ?? []),
       year: draft.year ?? null,
       source: cleanText(draft.source ?? ''),
       volume: cleanText(draft.volume ?? ''),
@@ -302,7 +403,6 @@ export function MetadataModal({
         enrichedAt: enriched.enrichedAt ?? d.enrichedAt,
         enrichmentSources: enriched.enrichmentSources?.length ? enriched.enrichmentSources : d.enrichmentSources,
       }));
-      if (enriched.authors?.length) setAuthorsText(authorsToText(enriched.authors));
     } finally {
       setFetching(false);
     }
@@ -413,20 +513,115 @@ export function MetadataModal({
             </div>
 
             <div className="meta-row">
-              <label htmlFor="meta-authors">Autores</label>
+              <span className="meta-lbl">Autores</span>
               <div>
-                <textarea
-                  id="meta-authors"
-                  className="input"
-                  rows={Math.min(6, Math.max(2, authorsText.split('\n').length))}
-                  value={authorsText}
-                  placeholder={'Sobrenome, Nome\nSobrenome, Nome'}
-                  onChange={(e) => {
-                    setAuthorsText(e.target.value);
-                    touch({ authors: textToAuthors(e.target.value) });
-                  }}
-                />
-                <span className="meta-hint">Um autor por linha, no formato “Sobrenome, Nome”.</span>
+                <div className="meta-chip-editor" aria-label="Autores">
+                  {(draft.authors ?? []).map((a, idx) => {
+                    const label = authorLabel(a);
+                    if (renamingAuthor?.index === idx) {
+                      return (
+                        <span key={`${label}-${idx}`} className="meta-tag editing">
+                          <input
+                            className="meta-chip-rename"
+                            autoFocus
+                            value={renamingAuthor.value}
+                            aria-label={`Novo nome para ${label}`}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => setRenamingAuthor({ index: idx, old: label, value: e.target.value })}
+                            onBlur={commitAuthorRename}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelAuthorRef.current = true;
+                                setRenamingAuthor(null);
+                              }
+                            }}
+                          />
+                        </span>
+                      );
+                    }
+                    return (
+                      <span key={`${label}-${idx}`} className="meta-tag kw meta-author-chip">
+                        {label}
+                        <button
+                          type="button"
+                          className="meta-tag-edit"
+                          aria-label={`Renomear autor ${label}`}
+                          title="Renomear em toda a biblioteca"
+                          onClick={() => {
+                            cancelAuthorRef.current = false;
+                            setRenamingAuthor({ index: idx, old: label, value: label });
+                          }}
+                        >
+                          <Icon name="edit" size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remover autor ${label}`}
+                          title={`Remover ${label}`}
+                          onClick={() => setAuthors((draft.authors ?? []).filter((_, i) => i !== idx))}
+                        >
+                          <Icon name="x" size={10} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <input
+                    className="meta-chip-input"
+                    value={authorText}
+                    placeholder="+ autor (Sobrenome, Nome)"
+                    aria-label="Adicionar autor"
+                    onChange={(e) => setAuthorText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ';') {
+                        e.preventDefault();
+                        addAuthors(authorText);
+                      } else if (e.key === 'Backspace' && !authorText && (draft.authors ?? []).length) {
+                        setAuthors((draft.authors ?? []).slice(0, -1));
+                      }
+                    }}
+                    onBlur={() => addAuthors(authorText)}
+                  />
+                </div>
+                <span className="meta-hint">“Sobrenome, Nome”. Enter para adicionar; o lápis renomeia o autor em toda a biblioteca.</span>
+                {(draft.authors ?? []).length > 0 && (
+                  <div className="meta-author-list" aria-label="IES e país por autor">
+                    {(draft.authors ?? []).map((a, idx) => {
+                      const label = authorLabel(a);
+                      return (
+                        <div className="meta-author-row" key={`${label}-${idx}`}>
+                          <div className="meta-author-name" title={label}>{label}</div>
+                          <div className="meta-author-fields">
+                            <div className="maf">
+                              <span className="maf-lbl">IES</span>
+                              <ChipEditor
+                                label={`IES de ${label}`}
+                                values={a.institutions ?? []}
+                                onChange={(next) => setAuthorField(idx, { institutions: next })}
+                                placeholder="+ IES"
+                                onRename={(from, to) => renameValue('institution', from, to)}
+                              />
+                            </div>
+                            <div className="maf">
+                              <span className="maf-lbl">País</span>
+                              <ChipEditor
+                                label={`País de ${label}`}
+                                values={a.countries ?? []}
+                                display={(c) => countryName(c) || c}
+                                onChange={(next) => setAuthorField(idx, { countries: next })}
+                                placeholder="+ país"
+                                onRename={(from, to) => renameValue('country', from, to)}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -555,6 +750,7 @@ export function MetadataModal({
                 values={draft.keywords}
                 onChange={(next) => touch({ keywords: next })}
                 placeholder="+ palavra-chave"
+                onRename={(from, to) => renameValue('keyword', from, to)}
               />
             </div>
 
@@ -567,6 +763,7 @@ export function MetadataModal({
                 suggestions={allTags}
                 colored
                 placeholder="+ tag"
+                onRename={(from, to) => renameValue('tag', from, to)}
               />
             </div>
 

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 type IconName =
+  | 'home'
   | 'doclist'
   | 'user'
   | 'edit'
@@ -53,6 +54,7 @@ type IconName =
   | 'panelLeft';
 
 const PATHS: Record<IconName, string> = {
+  home: 'M4 11 12 4l8 7M6 10v9h12v-9M10 19v-5h4v5',
   plus: 'M12 5v14M5 12h14',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35',
   settings: 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-2.1 1.5 1.2-1.8 3.1-1.8-.6a7.6 7.6 0 0 1-1.7 1l-.3 1.9h-3.6l-.3-1.9a7.6 7.6 0 0 1-1.7-1l-1.8.6-1.8-3.1 1.5-1.2a7.8 7.8 0 0 1 0-2l-1.5-1.2 1.8-3.1 1.8.6a7.6 7.6 0 0 1 1.7-1l.3-1.9h3.6l.3 1.9a7.6 7.6 0 0 1 1.7 1l1.8-.6 1.8 3.1-1.5 1.2a7.8 7.8 0 0 1 0 2Z',

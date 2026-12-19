@@ -3,6 +3,7 @@ import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useS
 import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
+import { HomeView } from './components/HomeView';
 import { EmptyArt } from './components/EmptyArt';
 import { Icon } from './components/Icon';
 import { ItemDetail } from './components/ItemDetail';
@@ -135,6 +136,7 @@ export default function App() {
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const homeSearchRef = useRef<HTMLInputElement>(null);
 
   const [ready, setReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -145,7 +147,7 @@ export default function App() {
   const [modal, setModal] = useState<'add' | 'export' | 'settings' | 'connect' | null>(null);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
+  const [centerTab, setCenterTab] = useState<'home' | 'library' | 'matrix'>('home');
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('kalim-side-collapsed') === '1'; } catch { return false; } });
   const toggleSide = () => setSideCollapsed((v) => { const n = !v; try { localStorage.setItem('kalim-side-collapsed', n ? '1' : '0'); } catch { /* ignora */ } return n; });
@@ -1062,6 +1064,27 @@ export default function App() {
     setStateOpen(false);
   }, []);
 
+  /** Sai da pesquisa inicial para a lista da biblioteca, opcionalmente já filtrada. */
+  const goLibraryFromHome = useCallback((q?: string, facet?: FacetKey) => {
+    setQuery(q ?? '');
+    setFacets(facet ? [facet] : []);
+    setFolder(null);
+    setTagFilter(null);
+    setCenterTab('library');
+    setSideOpen(false);
+    setStateOpen(false);
+  }, []);
+
+  const openFromHome = useCallback((item: Item) => {
+    setQuery('');
+    setFacets([]);
+    setFolder(null);
+    setTagFilter(null);
+    setSelectedId(item.id);
+    setCenterTab('library');
+    setSideOpen(false);
+  }, []);
+
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
     const adapter = storageRef.current;
     if (!adapter) throw new Error('Armazenamento indisponível.');
@@ -1648,8 +1671,9 @@ export default function App() {
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        const el = centerTab === 'home' ? homeSearchRef.current : searchInputRef.current;
+        el?.focus();
+        el?.select();
       } else if (e.key === 'a' || e.key === 'A') {
         if (ready && !busy) {
           e.preventDefault();
@@ -1670,6 +1694,7 @@ export default function App() {
   }, [
     viewer,
     modal,
+    centerTab,
     selectedIds,
     filtersOpen,
     searchOpen,
@@ -1771,8 +1796,11 @@ export default function App() {
             <input
               ref={searchInputRef}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar… autor:, ano:, tag:, is:pdf, &quot;frase&quot;, -excluir"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (centerTab === 'home') setCenterTab('library');
+              }}
+              placeholder="Buscar na biblioteca… autor:, ano:, is:pdf, &quot;frase&quot;"
               aria-label="Buscar na biblioteca"
             />
             {query ? (
@@ -1831,7 +1859,15 @@ export default function App() {
         </div>
       </header>
 
-      <main className={'workspace' + (sideCollapsed ? ' side-collapsed' : '') + (selectedId ? ' has-detail' : '') + (centerTab === 'matrix' ? ' is-matrix' : '')}>
+      <main
+        className={
+          'workspace' +
+          (sideCollapsed ? ' side-collapsed' : '') +
+          (selectedId && centerTab === 'library' ? ' has-detail' : '') +
+          (centerTab === 'home' ? ' is-home' : '') +
+          (centerTab === 'matrix' ? ' is-matrix' : '')
+        }
+      >
         <aside className={'sidebar' + (sideOpen ? ' open' : '')}>
           <div className="side-mobile-head">
             <div className="brand">
@@ -1846,6 +1882,19 @@ export default function App() {
           <div className="side-scroll">
             <div className="side-group">
               <nav className="side-nav" aria-label="Biblioteca">
+                <button
+                  type="button"
+                  className={'side-item' + (centerTab === 'home' ? ' active' : '')}
+                  onClick={() => {
+                    setCenterTab('home');
+                    setSideOpen(false);
+                    setStateOpen(false);
+                  }}
+                  title="Pesquisar na biblioteca e na internet"
+                >
+                  <Icon name="home" size={15} />
+                  <span>Início</span>
+                </button>
                 <button
                   type="button"
                   className={'side-item' + (!hasAnyFilter && centerTab === 'library' ? ' active' : '')}
@@ -2006,8 +2055,23 @@ export default function App() {
         </aside>
         {sideOpen && <div className="side-backdrop" onClick={() => setSideOpen(false)} />}
 
-        <section className="center">
-          {centerTab === 'library' ? (
+        <section className={'center' + (centerTab === 'home' ? ' center-home' : '')}>
+          <div className="home-wrap" hidden={centerTab !== 'home'}>
+            <HomeView
+              items={library.items}
+              settings={settings}
+              ready={ready}
+              busy={!!busy}
+              searchRef={homeSearchRef}
+              onAddSearchResult={addSearchResult}
+              onAddDois={addByDois}
+              onOpenAdd={(tab) => openAdd(tab)}
+              onOpenItem={openFromHome}
+              onOpenPdf={(it, att) => openAttachment(it, att)}
+              onGoLibrary={goLibraryFromHome}
+            />
+          </div>
+          {centerTab === 'library' && (
             <>
           <div className="center-head">
             <div className="view-title">
@@ -2269,7 +2333,8 @@ export default function App() {
             })}
           </div>
             </>
-          ) : (
+          )}
+          {centerTab === 'matrix' && (
             <MatrixView items={library.items} categories={library.categories} onRename={(c, n) => void renameCategory(c, n)} onOpenExcerpt={openExcerpt} />
           )}
         </section>

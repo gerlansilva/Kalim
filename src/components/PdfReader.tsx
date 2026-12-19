@@ -657,7 +657,7 @@ interface NoteEditState {
 
 /** Cartão de comentário na margem direita, alinhado ao trecho marcado. */
 function CommentCard({
-  ann, top, active, editing, menuOpen, names, onActivate, onEdit, onMenu, onUpdate, onDelete,
+  ann, top, active, editing, menuOpen, names, onActivate, onEdit, onMenu, onUpdate, onDelete, onMeasure,
 }: {
   ann: Annotation;
   top: number;
@@ -670,7 +670,18 @@ function CommentCard({
   onMenu: (on: boolean) => void;
   onUpdate: (patch: Partial<Annotation>) => void;
   onDelete: () => void;
+  onMeasure: (id: string, h: number) => void;
 }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const report = () => onMeasure(ann.id, el.offsetHeight);
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ann.id, onMeasure]);
   const [text, setText] = useState(ann.note ?? '');
   useEffect(() => setText(ann.note ?? ''), [ann.note, editing]);
   const commit = () => {
@@ -680,6 +691,7 @@ function CommentCard({
   };
   return (
     <div
+      ref={boxRef}
       className={'pv-card pv-c-' + ann.color + (active ? ' active' : '')}
       style={{ top }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -792,6 +804,10 @@ function PdfPageView({
   const [textEdit, setTextEdit] = useState<TextEditState | null>(null);
   const [noteEdit, setNoteEdit] = useState<NoteEditState | null>(null);
   const [cardEditId, setCardEditId] = useState<string | null>(null);
+  const [cardH, setCardH] = useState<Record<string, number>>({});
+  const onMeasure = useCallback((id: string, h: number) => {
+    setCardH((cur) => (Math.abs((cur[id] ?? 0) - h) > 1 ? { ...cur, [id]: h } : cur));
+  }, []);
   const [cardMenuId, setCardMenuId] = useState<string | null>(null);
   const [hlBar, setHlBar] = useState<{ id: string; sub: 'style' | 'color' | null } | null>(null);
   useEffect(() => {
@@ -1119,12 +1135,12 @@ function PdfPageView({
     let floor = 0;
     return list.map((ann) => {
       const note = (ann.note ?? '').trim();
-      const h = cardEditId === ann.id ? 112 : 92 + Math.max(0, Math.ceil(note.length / 28) - 3) * 19;
+      const h = cardH[ann.id] ?? (cardEditId === ann.id ? 112 : 92 + Math.max(0, Math.ceil(note.length / 28) - 3) * 19);
       const top = Math.max(ann.rects[0].y * size.h - 4, floor);
       floor = top + h + 8;
       return { ann, top };
     });
-  }, [annotations, showComments, size, cardEditId]);
+  }, [annotations, showComments, size, cardEditId, cardH]);
 
   return (
     <div
@@ -1350,6 +1366,7 @@ function PdfPageView({
             onMenu={(on) => setCardMenuId(on ? ann.id : null)}
             onUpdate={(patch) => onUpdate(ann.id, patch)}
             onDelete={() => { setCardMenuId(null); onDelete(ann.id); }}
+            onMeasure={onMeasure}
           />
         ))}
         {noteEdit && (

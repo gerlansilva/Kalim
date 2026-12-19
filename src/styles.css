@@ -6769,3 +6769,5 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .meta-tag { max-width: 100%; min-width: 0; box-sizing: border-box; flex: 0 1 auto; }
 .meta-tag .meta-tag-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-tag button { flex: none; }
+.pv-card-text { max-height: 260px; overflow-y: auto; }
+.pv-card-input { max-height: 260px; }

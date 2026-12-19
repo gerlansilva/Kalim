@@ -222,23 +222,52 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
     if (isReferenceHeading(l.text)) refIdx = i;
   });
   if (refIdx >= 0) {
-    // cabeçalhos/rodapés: números soltos, "Página n" e linhas que se repetem em 3+ páginas
+    // cabeçalhos/rodapés: números soltos, "Página n" e linhas idênticas repetidas em 3+ páginas.
+    // A comparação é pelo texto exato: normalizar dígitos fazia linhas curtas de referência
+    // ("arXiv:1607.06450, 2016.") colidirem entre si e serem descartadas como se fossem rodapé.
     const count = new Map<string, Set<number>>();
     for (const l of lines) {
-      const k = l.text.trim().replace(/\d+/g, '#');
+      const k = l.text.trim();
       if (!count.has(k)) count.set(k, new Set());
       count.get(k)!.add(l.page);
     }
+    // Tamanho predominante do corpo da lista e título da seção: um título de apêndice/anexo
+    // depois das referências costuma ser maior que o texto das entradas e encerra a lista.
+    const sizeFreq = new Map<number, number>();
+    let inspected = 0;
+    for (let i = refIdx + 1; i < lines.length && inspected < 40; i++) {
+      const tt = lines[i].text.trim();
+      if (!tt || /^(p[áa]gina|page)?\s*\d{1,4}$/i.test(tt)) continue;
+      const sz = Math.round((lines[i].size || 0) * 10) / 10;
+      sizeFreq.set(sz, (sizeFreq.get(sz) ?? 0) + 1);
+      inspected++;
+    }
+    let bodySize = 0;
+    let best = 0;
+    for (const [sz, n] of sizeFreq) if (n > best) { best = n; bodySize = sz; }
+    const headingSize = lines[refIdx].size || 0;
     const body: string[] = [];
     const bodyPages: number[] = [];
     for (let i = refIdx + 1; i < lines.length; i++) {
       const t = lines[i].text.trim();
-      if (/^(appendix|apêndice|anexos?|apendice|agradecimentos?|acknowledg\w*|breve curr[íi]culo|curr[íi]culo|sobre os autores|sobre o autor|biografia)(\b[\s.:—–-].{0,40})?$/i.test(t)) break;
+      if (/^(appendix|ap[êe]ndice|anexos?|agradecimentos?|acknowledg\w*|supplement(?:ary|al)?|material suplementar|breve curr[íi]culo|curr[íi]culo|sobre os autores|sobre o autor|biografia|authors?'? contributions?|contribui[çc][õo]es dos autores|funding|financiamento|conflicts? of interest|conflitos? de interesses?|declarations?|declara[çc][õo]es)(\b[\s.:—–-].{0,40})?$/i.test(t)) break;
       if (/^(notas|notes)[\s.:]*$/i.test(t)) break;
       if (/^(p[áa]gina|page)?\s*\d{1,4}$/i.test(t)) continue;
       // continuação do próprio título da seção quebrado em duas linhas ("REFERÊNCIAS" / "BIBLIOGRÁFICAS")
       if (!body.length && /^(bibliogr[áa]ficas?|citadas?|consultada|e notas|and notes)\s*$/i.test(foldHeading(t))) continue;
-      if ((count.get(t.replace(/\d+/g, '#'))?.size ?? 0) >= 3 && t.length < 90) continue;
+      if ((count.get(t)?.size ?? 0) >= 3 && t.length < 90) continue;
+      const sz = lines[i].size || 0;
+      if (
+        body.length > 0 &&
+        headingSize > 0 &&
+        bodySize > 0 &&
+        sz >= headingSize - 0.2 &&
+        sz >= bodySize + 1.2 &&
+        t.length <= 90 &&
+        !/^(\[\d+\]|\(\d+\)|\d{1,3}[.)])\s/.test(t)
+      ) {
+        break;
+      }
       body.push(t);
       bodyPages.push(lines[i].page);
     }

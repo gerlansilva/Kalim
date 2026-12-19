@@ -98,6 +98,28 @@ describe('artigo de evento', () => {
     expect(r.references[4]).toMatch(/^Zawacki-Richter/);
     expect(r.referencePages).toEqual([11, 11, 12, 12, 12]);
   });
+  it('mantém linhas curtas de referência repetidas em páginas diferentes e para no título do apêndice', () => {
+    const Lin = (text: string, size: number, page: number) => ({ text, size, page, y: 0 });
+    const lines = [
+      Lin('A study of networks', 17, 1),
+      Lin('References', 12, 10),
+      Lin('[1] Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E Hinton. Layer normalization. arXiv preprint', 10, 10),
+      Lin('arXiv:1607.06450 , 2016.', 10, 10),
+      Lin('[2] Francois Chollet. Xception: Deep learning with depthwise separable convolutions. arXiv', 10, 11),
+      Lin('preprint arXiv:1610.02357 , 2016.', 10, 11),
+      Lin('[3] Jonas Gehring, Michael Auli, David Grangier, Denis Yarats, and Yann N. Dauphin. Convolutional', 10, 12),
+      Lin('sequence to sequence learning. arXiv preprint arXiv:1705.03122v2 , 2017.', 10, 12),
+      Lin('Attention Visualizations', 12, 13),
+      Lin('It is in this spirit that a majority of American governments have passed new laws since 2009.', 7.8, 13),
+    ];
+    const r = parseArticle(lines);
+    expect(r.references).toHaveLength(3);
+    expect(r.references[0]).toContain('arXiv:1607.06450');
+    expect(r.references[1]).toContain('arXiv:1610.02357');
+    expect(r.references[2]).toContain('arXiv:1705.03122v2');
+    expect(r.references.join(' ')).not.toContain('Attention Visualizations');
+    expect(r.referencePages).toEqual([10, 11, 12]);
+  });
   it('separa palavras-chave coladas ao resumo', () => {
     const lines = [
       L('Título do trabalho de evento', 1),

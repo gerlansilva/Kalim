@@ -2746,9 +2746,29 @@ export default function App() {
                           </div>
                           {(it.references?.length ?? 0) > 0 ? (
                             <ol className="row-ref-list">
-                              {it.references!.map((ref, i) => (
-                                <li key={i}>{ref}</li>
-                              ))}
+                              {it.references!.map((ref, i) => {
+                                const pg = it.refPages?.[i] || 0;
+                                return (
+                                  <li key={i}>
+                                    {pdf ? (
+                                      <button
+                                        type="button"
+                                        className="row-ref-btn"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openAttachment(it, pdf, pg || undefined, ref);
+                                        }}
+                                        title={pg ? `Ver no PDF · página ${pg}` : 'Ver no PDF'}
+                                      >
+                                        {ref}
+                                        {pg > 0 && <em>p.{pg}</em>}
+                                      </button>
+                                    ) : (
+                                      ref
+                                    )}
+                                  </li>
+                                );
+                              })}
                             </ol>
                           ) : (
                             <div className="row-panel-empty">

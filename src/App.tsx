@@ -3,7 +3,7 @@ import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useS
 import type { Annotation, AnnotationColor, Attachment, Item, Library, Settings } from './types';
 import { ConflictError } from './types';
 import { AddModal } from './components/AddModal';
-import { HomeView } from './components/HomeView';
+import { InternetResults } from './components/InternetResults';
 import { MetadataModal, blankItem } from './components/MetadataModal';
 import { EmptyArt } from './components/EmptyArt';
 import { Icon } from './components/Icon';
@@ -137,7 +137,6 @@ export default function App() {
   const [bulkTag, setBulkTag] = useState('');
   const [bulkFolder, setBulkFolder] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const homeSearchRef = useRef<HTMLInputElement>(null);
 
   const [ready, setReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -150,7 +149,7 @@ export default function App() {
   const [newTagOpen, setNewTagOpen] = useState(false);
   const [addTab, setAddTab] = useState<'doi' | 'title' | 'pdf' | 'import'>('doi');
   const [stateOpen, setStateOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<'home' | 'library' | 'matrix'>('home');
+  const [centerTab, setCenterTab] = useState<'library' | 'matrix'>('library');
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('kalim-side-collapsed') === '1'; } catch { return false; } });
   const toggleSide = () => setSideCollapsed((v) => { const n = !v; try { localStorage.setItem('kalim-side-collapsed', n ? '1' : '0'); } catch { /* ignora */ } return n; });
@@ -1108,27 +1107,6 @@ export default function App() {
     setStateOpen(false);
   }, []);
 
-  /** Sai da pesquisa inicial para a lista da biblioteca, opcionalmente já filtrada. */
-  const goLibraryFromHome = useCallback((q?: string, facet?: FacetKey) => {
-    setQuery(q ?? '');
-    setFacets(facet ? [facet] : []);
-    setFolder(null);
-    setTagFilter(null);
-    setCenterTab('library');
-    setSideOpen(false);
-    setStateOpen(false);
-  }, []);
-
-  const openFromHome = useCallback((item: Item) => {
-    setQuery('');
-    setFacets([]);
-    setFolder(null);
-    setTagFilter(null);
-    setSelectedId(item.id);
-    setCenterTab('library');
-    setSideOpen(false);
-  }, []);
-
   const loadAttachmentBlob = useCallback(async (attachment: Attachment): Promise<Blob> => {
     const adapter = storageRef.current;
     if (!adapter) throw new Error('Armazenamento indisponível.');
@@ -1838,9 +1816,8 @@ export default function App() {
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
         e.preventDefault();
-        const el = centerTab === 'home' ? homeSearchRef.current : searchInputRef.current;
-        el?.focus();
-        el?.select();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
       } else if (e.key === 'a' || e.key === 'A') {
         if (ready && !busy) {
           e.preventDefault();
@@ -1970,13 +1947,10 @@ export default function App() {
             <input
               ref={searchInputRef}
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                if (centerTab === 'home') setCenterTab('library');
-              }}
-              placeholder="Buscar na biblioteca"
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar na biblioteca e na internet"
               title='Buscar por título, autor, ano… use autor:, ano:, is:pdf, tag:, "frase" e -excluir'
-              aria-label="Buscar na biblioteca"
+              aria-label="Buscar na biblioteca e na internet"
             />
             {query ? (
               <button className="search-clear" onClick={() => setQuery('')} aria-label="Limpar busca">
@@ -2038,7 +2012,6 @@ export default function App() {
         className={
           'workspace' +
           (sideCollapsed ? ' side-collapsed' : '') +
-          (centerTab === 'home' ? ' is-home' : '') +
           (centerTab === 'matrix' ? ' is-matrix' : '')
         }
       >
@@ -2059,19 +2032,6 @@ export default function App() {
                 <h3>Minha biblioteca</h3>
               </div>
               <nav className="side-nav" aria-label="Biblioteca">
-                <button
-                  type="button"
-                  className={'side-item' + (centerTab === 'home' ? ' active' : '')}
-                  onClick={() => {
-                    setCenterTab('home');
-                    setSideOpen(false);
-                    setStateOpen(false);
-                  }}
-                  title="Pesquisar na biblioteca e na internet"
-                >
-                  <Icon name="home" size={15} />
-                  <span>Início</span>
-                </button>
                 <button
                   type="button"
                   className={'side-item' + (!hasAnyFilter && centerTab === 'library' ? ' active' : '')}
@@ -2266,22 +2226,7 @@ export default function App() {
         </aside>
         {sideOpen && <div className="side-backdrop" onClick={() => setSideOpen(false)} />}
 
-        <section className={'center' + (centerTab === 'home' ? ' center-home' : '')}>
-          <div className="home-wrap" hidden={centerTab !== 'home'}>
-            <HomeView
-              items={library.items}
-              settings={settings}
-              ready={ready}
-              busy={!!busy}
-              searchRef={homeSearchRef}
-              onAddSearchResult={addSearchResult}
-              onAddDois={addByDois}
-              onOpenAdd={(tab) => openAdd(tab)}
-              onOpenItem={openFromHome}
-              onOpenPdf={(it, att) => openAttachment(it, att)}
-              onGoLibrary={goLibraryFromHome}
-            />
-          </div>
+        <section className="center">
           {centerTab === 'library' && (
             <>
           <div className="center-head">
@@ -2730,6 +2675,25 @@ export default function App() {
                 </Fragment>
               );
             })}
+            {ready && (
+              <InternetResults
+                query={query}
+                settings={settings}
+                items={library.items}
+                ready={ready}
+                busy={!!busy}
+                onAddSearchResult={addSearchResult}
+                onAddDois={addByDois}
+                onOpenItem={(item) => {
+                  setQuery('');
+                  setFacets([]);
+                  setFolder(null);
+                  setTagFilter(null);
+                  setSelectedId(item.id);
+                  setSideOpen(false);
+                }}
+              />
+            )}
           </div>
             </>
           )}

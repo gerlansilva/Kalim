@@ -1544,6 +1544,10 @@ export default function App() {
           <b className="brand-name">Kalim</b>
         </div>
 
+        <button type="button" className="add-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, título, PDF ou arquivo" aria-label="Adicionar">
+          <Icon name="plus" size={17} /> <span>Adicionar</span>
+        </button>
+
       <div className="view-tabs" role="tablist" aria-label="Visões">
         {docs.map((d) => {
           const it = library.items.find((x) => x.id === d.itemId);
@@ -1817,7 +1821,22 @@ export default function App() {
               <span>{filteredItems.length}{headingDetail}</span>
             </div>
             <div className="head-actions">
-              <button type="button" className="icon-btn" onClick={() => openAdd('doi')} disabled={!ready || !!busy} title="Adicionar por DOI, título ou arquivo" aria-label="Adicionar"><Icon name="plus" size={17} /></button>
+              <select
+                className="sort-select"
+                value={sort}
+                onChange={(e) => { const k = e.target.value as SortKey; setSort(k); setSortDir(k === 'added' || k === 'year' ? 'desc' : 'asc'); }}
+                aria-label="Ordenar por"
+                title="Ordenar por"
+              >
+                <option value="added">Data de adição</option>
+                <option value="title">Título</option>
+                <option value="author">Autor</option>
+                <option value="year">Ano</option>
+                <option value="source">Publicação</option>
+              </select>
+              <button type="button" className="icon-btn" onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))} title={sortDir === 'asc' ? 'Crescente' : 'Decrescente'} aria-label="Inverter ordem">
+                <Icon name="chevron" size={14} style={{ transform: sortDir === 'asc' ? 'rotate(180deg)' : undefined }} />
+              </button>
               <button type="button" className="icon-btn" onClick={() => { setAttachTo(selectedId); openAdd('pdf'); }} disabled={!ready || !!busy} title="Anexar PDF" aria-label="Anexar PDF"><Icon name="file" size={16} /></button>
               <button
                 type="button"
@@ -1875,15 +1894,6 @@ export default function App() {
           </div>
 
           <div className="item-list" role="grid" aria-label="Itens">
-            <div className="tbl-head" role="row">
-              <span className="c-sel" />
-              {([['title', 'Título', 'c-title'], ['author', 'Autor', 'c-author'], ['year', 'Ano', 'c-year'], ['source', 'Publicação', 'c-source']] as Array<[SortKey, string, string]>).map(([k, label, cls]) => (
-                <button key={k} type="button" className={'c-h ' + cls + (sort === k ? ' on' : '')} onClick={() => clickSort(k)} title={k === 'year' ? 'Ordenar: mais antigos / mais novos' : 'Ordenar: A–Z / Z–A'}>
-                  {label}{sort === k && <span className={'sort-ar ' + sortDir}><Icon name="chevron" size={11} /></span>}
-                </button>
-              ))}
-              <span className="c-ind"><Icon name="file" size={13} /></span>
-            </div>
             {!ready && <div className="list-empty">Carregando…</div>}
             {ready && filteredItems.length === 0 && (
               <div className="list-empty">
@@ -1928,10 +1938,14 @@ export default function App() {
                     <input type="checkbox" className="row-check" checked={bulkChecked} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(it.id)} aria-label="Selecionar" />
                     <button type="button" className={'rstat btn-rstat ' + rs} title={rs === 'read' ? 'Lido' : rs === 'reading' ? 'Lendo' : 'A ler'} aria-label="Status de leitura" onClick={(e) => { e.stopPropagation(); cycleReading(it); }} />
                   </span>
-                  <span className="c-title" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
-                  <span className="c-author">{it.authors.length ? formatAuthorsShort(it.authors, 2) : ''}</span>
-                  <span className="c-year">{it.year ?? ''}</span>
-                  <span className="c-source" title={it.source}>{it.source ?? ''}</span>
+                  <span className="c-main">
+                    <span className="c-title" title={it.title}>{it.pendingMatch && <Icon name="alert" size={12} />}{it.title || <i className="missing">Sem título</i>}</span>
+                    <span className="c-meta">
+                      {it.authors.length > 0 && <span>{formatAuthorsShort(it.authors, 3)}</span>}
+                      {it.source && <span className="c-source" title={it.source}>{it.source}</span>}
+                      {it.year != null && <span className="c-year">{it.year}</span>}
+                    </span>
+                  </span>
                   <span className="c-ind">
                     {annCount > 0 && <em className="ind-n" title="Marcações">{annCount}</em>}
                     {pdf && (

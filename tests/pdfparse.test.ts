@@ -120,6 +120,31 @@ describe('artigo de evento', () => {
     expect(r.references.join(' ')).not.toContain('Attention Visualizations');
     expect(r.referencePages).toEqual([10, 11, 12]);
   });
+  it('reconhece "Referências e bibliografia", variações de título e ignora cabeçalho repetido com número de página', () => {
+    expect(isReferenceHeading('Referências e bibliografia')).toBe(true);
+    expect(isReferenceHeading('Referências consultadas')).toBe(true);
+    expect(isReferenceHeading('Bibliografia recomendada')).toBe(true);
+    expect(isReferenceHeading('VII. References and Notes')).toBe(true);
+    expect(isReferenceHeading('Notes and References')).toBe(true);
+    const Lin = (text: string, size: number, page: number) => ({ text, size, page, y: 0 });
+    const lines = [
+      Lin('A study of networks', 17, 1),
+      Lin('Uma revisão crítica da tendência no Brasil 8', 10, 8),
+      Lin('Referências e bibliografia', 12, 8),
+      Lin('Ferreira, J. P. (2010). Aprendizagem, Investigação Matemática e Tecnologias. UFMG/FaE. 115 f., enc, il.', 10, 8),
+      Lin('Uma revisão crítica da tendência no Brasil 9', 10, 9),
+      Lin('Ponte. J. P. A educação matemática em Portugal. Quadrante, 2 (2), 95-126.', 10, 9),
+      Lin('Ponte, J. P., Brocardo, J., & Oliveira, H. (2006). Investigações Matemáticas na sala de Aula. Autentica.', 10, 9),
+      Lin('Uma revisão crítica da tendência no Brasil 10', 10, 10),
+    ];
+    const r = parseArticle(lines);
+    expect(r.references).toHaveLength(3);
+    expect(r.references[0]).toMatch(/^Ferreira, J\. P\./);
+    expect(r.references[0]).not.toContain('Uma revisão');
+    expect(r.references[1]).toMatch(/^Ponte\. J\. P\./);
+    expect(r.references[2]).toMatch(/^Ponte, J\. P\./);
+    expect(r.referencePages).toEqual([8, 9, 9]);
+  });
   it('separa palavras-chave coladas ao resumo', () => {
     const lines = [
       L('Título do trabalho de evento', 1),

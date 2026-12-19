@@ -77,7 +77,7 @@ function foldHeading(text: string): string {
 }
 
 const REF_HEADING_RE =
-  /^(?:\d+\s+)?(?:references?|references? cited|works? cited|literature cited|bibliography|bibliografia(?: consultada| citada)?|referencias?(?: bibliograficas?)?|obras? citadas?|references and notes)$/;
+  /^(?:(?:\d+(?:\.\d+)*|[ivxlcdm]+)\.?\s+)?(?:references?|references? cited|works? cited|literature cited|cited literature|bibliography|bibliographie|bibliografia(?: consultada| citada| recomendada)?|referencias?(?: bibliograficas?| consultadas?| citadas?)?|obras? citadas?|references? (?:and )?notes?|notes? (?:and )?references?|references? (?:and )?bibliography|bibliography (?:and )?references?|referencias? e bibliografia|bibliografia e referencias?|referencias? e notas?)$/;
 
 /** Título da seção de referências, tolerando acentos quebrados ("Referˆ encias"), caixa alta e letras espaçadas. */
 export function isReferenceHeading(text: string): boolean {
@@ -107,6 +107,11 @@ const AUTHOR_INITIAL_RE = new RegExp(
 const AUTHOR_YEAR_RE = /^[(]?[\p{Lu}][\p{L}'’.,&:\s-]{1,90}\(\d{4}[a-z]?\)/u;
 const UPPER_SURNAME_RE = /^(\p{Lu}{2,}[\p{L}'’-]*\s+){0,3}\p{Lu}{2,}[\p{L}'’-]*,\s+\p{Lu}/u;
 const VANCOUVER_RE = /^\p{Lu}[\p{L}'’-]+\s+\p{Lu}{1,3}[,.]/u;
+/** Sobrenome seguido de ponto e iniciais: "Ponte. J. P. A educação..." (variação de ABNT/APA encontrada em PDFs). */
+const AUTHOR_DOT_RE = new RegExp(
+  `^(?:(?:${PARTICLE})\\s+)?\\p{Lu}[\\p{L}'’.-]+\\.\\s+\\p{Lu}\\.(?:\\s*\\p{Lu}\\.)*`,
+  'u',
+);
 const NUMBERED_RE = /^(\[\d+\]|\(\d+\)|\d{1,3}[.)])\s+\p{Lu}/u;
 const ENDS_OK_RE = /[.\d)\]"”’']$/;
 const ENDS_URL_RE = /(?:https?:\/\/|www\.)\S+$/i;
@@ -127,7 +132,7 @@ export function splitReferencesPaged(lines: string[], pages: number[] = []): { t
     if (AUTHOR_YEAR_RE.test(l)) return true;
     const done = ENDS_OK_RE.test(prev) || ENDS_URL_RE.test(prev);
     if (!done) return false;
-    return AUTHOR_INITIAL_RE.test(l) || UPPER_SURNAME_RE.test(l) || VANCOUVER_RE.test(l);
+    return AUTHOR_INITIAL_RE.test(l) || UPPER_SURNAME_RE.test(l) || VANCOUVER_RE.test(l) || AUTHOR_DOT_RE.test(l);
   };
   lines.forEach((raw, idx) => {
     const l = normalizePdfText(raw).trim();
@@ -233,6 +238,15 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
     }
     // Tamanho predominante do corpo da lista e título da seção: um título de apêndice/anexo
     // depois das referências costuma ser maior que o texto das entradas e encerra a lista.
+    // Cabeçalhos/rodapés repetidos em 3+ páginas variando só o número da página
+    // (ex.: "Título do artigo 8", "Título do artigo 9") não entram na lista.
+    const runningPages = new Map<string, Set<number>>();
+    for (const l of lines) {
+      const k = l.text.trim().replace(/\d+/g, '#');
+      if (k.replace(/[^\p{L}]/gu, '').length < 8) continue;
+      if (!runningPages.has(k)) runningPages.set(k, new Set());
+      runningPages.get(k)!.add(l.page);
+    }
     const sizeFreq = new Map<number, number>();
     let inspected = 0;
     for (let i = refIdx + 1; i < lines.length && inspected < 40; i++) {
@@ -256,6 +270,7 @@ export function parseArticle(lines: PdfLine[]): ParsedArticle {
       // continuação do próprio título da seção quebrado em duas linhas ("REFERÊNCIAS" / "BIBLIOGRÁFICAS")
       if (!body.length && /^(bibliogr[áa]ficas?|citadas?|consultada|e notas|and notes)\s*$/i.test(foldHeading(t))) continue;
       if ((count.get(t)?.size ?? 0) >= 3 && t.length < 90) continue;
+      if ((runningPages.get(t.replace(/\d+/g, '#'))?.size ?? 0) >= 3 && t.length < 120) continue;
       const sz = lines[i].size || 0;
       if (
         body.length > 0 &&

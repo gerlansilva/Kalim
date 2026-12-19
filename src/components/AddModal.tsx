@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import type { Item, Settings } from '../types';
-import { searchWorks, type SearchResult } from '../lib/enrich';
+import { fetchSearchAbstract, searchWorks, type SearchResult } from '../lib/enrich';
 import { doisFromPmids } from '../lib/europepmc';
 import { analyzePaste, extractDoiFromHtml, parseImportText } from '../lib/importers';
-import { formatAuthorsShort, itemTypeLabel } from '../lib/util';
+import { compactAuthors, highlightSegments, type SearchScope } from '../lib/onlineSearch';
+import { itemTypeLabel } from '../lib/util';
 import { Icon } from './Icon';
 
 type Tab = 'doi' | 'title' | 'pdf' | 'import';
@@ -29,6 +30,11 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [scope, setScope] = useState<SearchScope>('articles');
+  const [addedKeys, setAddedKeys] = useState<Set<string>>(() => new Set());
+  const [openAbstract, setOpenAbstract] = useState<string | null>(null);
+  const [abstracts, setAbstracts] = useState<Record<string, string>>({});
+  const [abstractBusy, setAbstractBusy] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [importPreview, setImportPreview] = useState<{ filename: string; items: Item[]; error: string } | null>(null);
@@ -40,6 +46,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   const [submitting, setSubmitting] = useState(false);
   const pdfInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const queryInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -50,6 +57,7 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
   }, [onClose]);
 
   const analysis = useMemo(() => analyzePaste(doiText), [doiText]);
+  const queryPaste = useMemo(() => analyzePaste(query), [query]);
   const pdfDoiAnalysis = useMemo(() => analyzePaste(pdfDoi), [pdfDoi]);
   const pdfDoiCount = pdfDoiAnalysis.kind === 'dois' ? pdfDoiAnalysis.dois.length : 0;
 
@@ -174,15 +182,54 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     onClose();
   }
 
+  function resultKey(r: SearchResult) {
+    return r.doi || r.openAlexId || r.title;
+  }
+
+  /** Como no Paperpile, o mesmo campo aceita título/autor/tema, DOI, URL ou PMID. */
   async function handleSearch() {
-    if (!query.trim() || searching) return;
-    setSearching(true);
+    const raw = query.trim();
+    if (!raw || searching || submitting) return;
+    const pasted = analyzePaste(raw);
     setSearchError('');
+    if (pasted.kind === 'dois' && pasted.dois.length) {
+      setSubmitting(true);
+      await onAddDois(pasted.dois.join('\n'), { fetchPdf: fetchOa });
+      setSubmitting(false);
+      onClose();
+      return;
+    }
+    if (pasted.kind === 'pmids' && pasted.pmids.length) {
+      setSubmitting(true);
+      const { dois, missing } = await doisFromPmids(pasted.pmids, settings.mailto);
+      if (dois.length) {
+        await onAddDois(dois.join('\n'), { fetchPdf: fetchOa });
+        setSubmitting(false);
+        onClose();
+      } else {
+        setSubmitting(false);
+        setSearchError(`Não encontrei DOI no Europe PMC para ${missing.length} PMID(s).`);
+      }
+      return;
+    }
+    if (pasted.kind === 'url') {
+      setSubmitting(true);
+      try {
+        await addFromUrl(pasted.url);
+      } catch (e) {
+        setSearchError(e instanceof Error ? e.message : 'Não foi possível ler o link.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+    setSearching(true);
     setResults(null);
+    setOpenAbstract(null);
     try {
-      const found = await searchWorks(query, { mailto: settings.mailto, refLimit: settings.refLimit }, 7);
+      const found = await searchWorks(raw, { mailto: settings.mailto, refLimit: settings.refLimit }, 7, scope);
       setResults(found);
-      if (!found.length) setSearchError('Nenhum resultado. Tente outro termo ou o DOI.');
+      if (!found.length) setSearchError('Nenhum resultado. Tente outro termo, outro filtro ou o DOI.');
     } catch (e) {
       setSearchError(e instanceof Error ? e.message : 'Falha na busca.');
     } finally {
@@ -190,12 +237,37 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
     }
   }
 
+  async function toggleAbstract(r: SearchResult) {
+    const key = resultKey(r);
+    if (openAbstract === key) {
+      setOpenAbstract(null);
+      return;
+    }
+    setOpenAbstract(key);
+    if (!r.abstract && abstracts[key] == null) {
+      setAbstractBusy(key);
+      try {
+        const text = await fetchSearchAbstract(r, settings.mailto);
+        setAbstracts((prev) => ({ ...prev, [key]: text }));
+      } catch {
+        setAbstracts((prev) => ({ ...prev, [key]: '' }));
+      } finally {
+        setAbstractBusy(null);
+      }
+    }
+  }
+
   async function handleAddResult(r: SearchResult, idx: number) {
     if (addingId != null) return;
     setAddingId(idx);
     await onAddSearchResult(r);
+    setAddedKeys((prev) => new Set(prev).add(resultKey(r)));
     setAddingId(null);
-    onClose();
+  }
+
+  function addFieldToken(token: string) {
+    setQuery((q) => (q.trim() ? q.replace(/\s+$/, '') + ' ' : '') + token);
+    queryInput.current?.focus();
   }
 
   async function handlePdfs(files: FileList | File[] | null) {
@@ -365,46 +437,141 @@ export function AddModal({ settings, mode, initialTab = 'doi', onClose, onAddDoi
 
         {tab === 'title' && (
           <div className="modal-body">
-            <label className="field-label" htmlFor="title-input">Título, autor ou tema</label>
-            <div className="search-row">
+            <div className="pp-search-row">
+              <select
+                className="pp-scope"
+                aria-label="Tipo de busca"
+                value={scope}
+                onChange={(e) => {
+                  setScope(e.target.value as SearchScope);
+                  setResults(null);
+                  setSearchError('');
+                  setOpenAbstract(null);
+                }}
+              >
+                <option value="articles">Artigos</option>
+                <option value="books">Livros</option>
+              </select>
               <input
+                ref={queryInput}
                 id="title-input"
                 className="input"
                 autoFocus
-                placeholder="Ex.: bibliometric methods in management and organization"
+                aria-label="Buscar online ou colar URL/DOI"
+                placeholder="Buscar online ou colar URL/DOI"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSearchError('');
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && !searching && void handleSearch()}
               />
-              <button className="btn primary" onClick={handleSearch} disabled={!query.trim() || searching}>
-                {searching ? 'Buscando…' : 'Buscar'}
+              <button className="btn primary" onClick={() => void handleSearch()} disabled={!query.trim() || searching || submitting}>
+                {searching || submitting ? 'Buscando…' : 'Buscar'}
               </button>
             </div>
-            
+            <div className="pp-field-hints">
+              <span>Filtrar por:</span>
+              {(['title:', 'author:', 'year:'] as const).map((tok) => (
+                <button key={tok} type="button" className="pp-chip" onClick={() => addFieldToken(tok)}>{tok}</button>
+              ))}
+              <span className="pp-field-note">ou cole DOI, URL, PMID, arXiv</span>
+            </div>
+            {queryPaste.kind === 'dois' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> {queryPaste.dois.length} DOI reconhecido — Enter adiciona direto e busca o PDF.
+              </div>
+            )}
+            {queryPaste.kind === 'url' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> Link reconhecido — Enter tenta baixar o PDF ou ler o DOI da página.
+              </div>
+            )}
+            {queryPaste.kind === 'pmids' && (
+              <div className="paste-detect">
+                <Icon name="check" size={13} /> {queryPaste.pmids.length} PMID(s) reconhecido(s) — o DOI é buscado no Europe PMC.
+              </div>
+            )}
+
             {searchError && <div className="alert">{searchError}</div>}
+            {!searching && !searchError && !results && (
+              <div className="pp-search-empty">
+                <Icon name="search" size={22} />
+                <b>Buscar {scope === 'books' ? 'livros' : 'artigos'}</b>
+                <span>Título, autores, URL, DOI, PMID, arXiv ID…</span>
+              </div>
+            )}
+            {searching && (
+              <div className="pp-search-empty">
+                <span className="meta-mini-spin" />
+                <b>Buscando {scope === 'books' ? 'livros' : 'artigos'} online…</b>
+              </div>
+            )}
             {results && results.length > 0 && (
-              <div className="result-list">
-                {results.map((r, i) => (
-                  <div className="result-row" key={(r.openAlexId || r.doi || '') + i}>
-                    <div className="result-main">
-                      <div className="result-title">{r.title}</div>
-                      <div className="result-meta">
-                        {formatAuthorsShort(r.authors.map((name) => ({ name })), 3)}
-                        {r.year ? ` · ${r.year}` : ''}
-                        {r.source ? ` · ${r.source}` : ''}
+              <div className="pp-result-list">
+                <div className="pp-result-count">
+                  {results.length} resultado(s) · {scope === 'books' ? 'Livros' : 'Artigos'}
+                </div>
+                {results.map((r, i) => {
+                  const key = resultKey(r);
+                  const added = addedKeys.has(key);
+                  const absOpen = openAbstract === key;
+                  const absText = abstracts[key] ?? r.abstract ?? '';
+                  return (
+                    <div className={'pp-result' + (absOpen ? ' open' : '')} key={key + i}>
+                      <div className="pp-result-main">
+                        <div className="pp-result-title">
+                          {highlightSegments(r.title, query).map((seg, j) =>
+                            seg.hit ? <mark key={j}>{seg.text}</mark> : <span key={j}>{seg.text}</span>,
+                          )}
+                        </div>
+                        {r.authors.length > 0 && <div className="pp-result-authors">{compactAuthors(r.authors)}</div>}
+                        <div className="pp-result-meta">
+                          {r.source && <span className="pp-source" title={r.source}>{r.source}</span>}
+                          {r.year != null && <span>{r.year}</span>}
+                          <span className="pp-type">{itemTypeLabel(r.itemType)}</span>
+                        </div>
+                        <div className="pp-result-tools">
+                          <button
+                            type="button"
+                            className={'item-tool' + (absOpen ? ' on' : '')}
+                            title={absOpen ? 'Recolher resumo' : 'Ver resumo'}
+                            onClick={() => void toggleAbstract(r)}
+                          >
+                            <Icon name="book" size={13} /> Resumo
+                          </button>
+                          {r.isOa && (
+                            <span className="item-tool on" title="PDF de acesso aberto disponível">
+                              <Icon name="paperclip" size={13} /> PDF OA
+                            </span>
+                          )}
+                          {r.citedByCount != null && (
+                            <span className="item-tool on" title="Citações no OpenAlex/Crossref">
+                              <Icon name="quote" size={13} /> {r.citedByCount} citações
+                            </span>
+                          )}
+                        </div>
+                        {absOpen && (
+                          <div className="pp-abstract">
+                            {abstractBusy === key
+                              ? 'Carregando resumo…'
+                              : absText || 'Resumo não disponível para este resultado.'}
+                          </div>
+                        )}
                       </div>
-                      <div className="result-badges">
-                        <span className="badge">{itemTypeLabel(r.itemType)}</span>
-                        {r.doi && <span className="badge mono">{r.doi}</span>}
-                        {r.citedByCount != null && <span className="badge">{r.citedByCount} citações</span>}
-                        {r.isOa && <span className="badge green">Acesso aberto</span>}
-                      </div>
+                      <button
+                        type="button"
+                        className={'pp-add-btn' + (added ? ' added' : '')}
+                        onClick={() => void handleAddResult(r, i)}
+                        disabled={addingId != null || added}
+                        title={added ? 'Já adicionado à biblioteca' : 'Adicionar à biblioteca (busca o PDF automaticamente)'}
+                        aria-label={added ? 'Já adicionado' : `Adicionar ${r.title || 'resultado'}`}
+                      >
+                        {addingId === i ? <span className="meta-mini-spin" /> : added ? <Icon name="check" size={16} /> : <Icon name="plus" size={16} />}
+                      </button>
                     </div>
-                    <button className="btn primary sm" onClick={() => handleAddResult(r, i)} disabled={addingId != null}>
-                      {addingId === i ? 'Adicionando…' : 'Adicionar'}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

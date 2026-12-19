@@ -6394,3 +6394,147 @@ body { background: #f3f6f9; color: var(--cite-text); }
   .item-tools { margin-left: -6px; gap: 1px 2px; }
   .item-tool { height: 23px; padding: 0 5px; font-size: 11px; }
 }
+
+/* ===== Busca online e busca de PDF no estilo Paperpile ===== */
+
+.pp-search-row { display: flex; align-items: center; gap: 8px; }
+.pp-scope {
+  flex: none;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: #344054;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pp-scope:focus { outline: none; border-color: var(--cite-blue); box-shadow: 0 0 0 3px rgba(0, 82, 204, 0.12); }
+.pp-search-row .input { flex: 1; min-width: 0; }
+.pp-search-row .btn { flex: none; }
+.pp-field-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; font-size: 11.5px; color: #8a97a8; }
+.pp-field-hints > span:first-child { margin-right: 2px; }
+.pp-chip {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: #eef3fb;
+  color: #3b5b8c;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+.pp-chip:hover { background: #e0eaf8; }
+.pp-field-note { margin-left: 4px; }
+.pp-search-empty { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 32px 16px 26px; color: #8a97a8; text-align: center; }
+.pp-search-empty b { font-size: 14px; font-weight: 700; color: #475467; }
+.pp-search-empty span:not(.meta-mini-spin) { font-size: 12px; }
+.pp-result-list { margin-top: 12px; display: flex; flex-direction: column; max-height: 380px; overflow-y: auto; border-top: 1px solid #edf1f6; }
+.pp-result-count { padding: 9px 2px 4px; font-size: 11.5px; color: #8a97a8; }
+.pp-result { display: flex; align-items: flex-start; gap: 12px; padding: 13px 4px 12px 2px; border-bottom: 1px solid #edf1f6; transition: background-color 0.12s; }
+.pp-result:hover { background: #f8fafd; }
+.pp-result.open { background: #f8fafd; }
+.pp-result-main { flex: 1; min-width: 0; }
+.pp-result-title { font-size: 14px; font-weight: 700; line-height: 1.35; color: var(--cite-title); }
+.pp-result-title mark { padding: 0 1px; border-radius: 2px; background: #fff1a8; color: inherit; }
+.pp-result-authors { margin-top: 2px; font-size: 12.5px; color: #344054; }
+.pp-result-meta { display: flex; align-items: center; min-width: 0; margin-top: 2px; font-size: 12.5px; color: #667085; white-space: nowrap; overflow: hidden; }
+.pp-result-meta > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pp-result-meta > span + span::before { content: '·'; margin: 0 5px; color: #a8b3c2; }
+.pp-result-meta .pp-source { flex: 0 1 auto; font-weight: 500; color: #12795c; }
+.pp-result-meta > span:not(.pp-source):not(.pp-type) { flex: none; }
+.pp-result-meta .pp-type { flex: none; font-style: italic; color: #8a97a8; }
+.pp-result-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 3px; margin: 4px 0 0 -6px; }
+.pp-abstract {
+  margin-top: 8px;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid #e1e9f5;
+  border-radius: 8px;
+  background: #f5f8fd;
+  color: #1f2a3d;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.pp-add-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+  padding: 0;
+  border: 1px solid #d5dce7;
+  border-radius: 8px;
+  background: #fff;
+  color: #667085;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.pp-add-btn:hover:not(:disabled) { border-color: var(--cite-blue); background: var(--cite-blue); color: #fff; }
+.pp-add-btn.added { border-color: #bfe3d0; background: #eaf7f0; color: #12795c; cursor: default; }
+.pp-add-btn:disabled { opacity: 0.75; cursor: default; }
+.pp-add-btn .meta-mini-spin { width: 14px; height: 14px; }
+
+/* menu “Adicionar PDF” (como o Add PDF do Paperpile) */
+.ctx-title { padding: 6px 10px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #98a5b6; }
+.ctx-menu button:disabled { opacity: 0.45; cursor: default; }
+.ctx-menu button:disabled:hover { background: none; }
+
+@media (max-width: 560px) {
+  .pp-search-row { flex-wrap: wrap; }
+  .pp-search-row .input { order: 1; flex: 1 1 100%; }
+  .pp-scope { order: 2; flex: 1 1 40%; height: 34px; }
+  .pp-search-row .btn { order: 3; flex: 1 1 40%; }
+  .pp-result-title { font-size: 13.5px; }
+  .pp-result-authors, .pp-result-meta { font-size: 12px; }
+  .pp-result-list { max-height: 320px; }
+}
+
+/* ===== Painel abaixo da referência (resumo, comentários e referências do PDF) ===== */
+.item-list .item-row:has(+ .row-panel) { border-bottom-color: transparent; background: #f8fafd; }
+.row-panel {
+  margin: 0;
+  padding: 2px 18px 14px 60px;
+  border-bottom: 1px solid #edf1f6;
+  background: #f8fafd;
+  color: #1f2a3d;
+}
+.row-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.row-panel-head b { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #475467; letter-spacing: 0.01em; }
+.row-panel-head b svg { color: #8a97a8; }
+.row-panel-count { font-style: normal; font-size: 11px; font-weight: 600; color: #667085; background: #e9eef5; border-radius: 999px; padding: 1px 7px; }
+.row-panel-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #d5dce7;
+  border-radius: 6px;
+  background: #fff;
+  color: #475467;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.row-panel-act:hover { border-color: var(--cite-blue); color: var(--cite-blue); background: #eef3fb; }
+.row-panel-text { font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.row-panel-empty { font-size: 12.5px; color: #8a97a8; }
+.row-panel-extra { margin-top: 6px; font-size: 12px; color: #667085; }
+.row-ref-list { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; font-size: 12.5px; line-height: 1.45; color: #344054; }
+.row-ref-list li { padding-left: 2px; }
+@media (max-width: 760px) {
+  .row-panel { padding: 2px 10px 12px 12px; }
+  .row-panel-text { font-size: 12.5px; }
+}

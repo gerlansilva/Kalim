@@ -247,6 +247,7 @@ export function MetadataModal({
       issn: cleanText(draft.issn ?? ''),
       isbn: cleanText(draft.isbn ?? ''),
       abstract: (draft.abstract ?? '').trim(),
+      notes: (draft.notes ?? '').trim(),
       language: cleanText(draft.language ?? ''),
       keywords: uniqueStrings(draft.keywords.map((k) => k.trim()).filter(Boolean)),
       tags: uniqueStrings(draft.tags.map((t) => t.trim().replace(/^#/, '')).filter(Boolean)),
@@ -438,6 +439,18 @@ export function MetadataModal({
                 value={draft.abstract ?? ''}
                 placeholder="Resumo do trabalho…"
                 onChange={(e) => touch({ abstract: e.target.value, abstractSource: 'manual' })}
+              />
+            </div>
+
+            <div className="meta-row">
+              <label htmlFor="meta-notes">Notas / Comentários</label>
+              <textarea
+                id="meta-notes"
+                className="input"
+                rows={3}
+                value={draft.notes ?? ''}
+                placeholder="Anotações livres sobre este item…"
+                onChange={(e) => touch({ notes: e.target.value })}
               />
             </div>
 

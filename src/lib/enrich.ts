@@ -1,5 +1,6 @@
 import type { Item, ItemType } from '../types';
 import { europepmcByDoi, type EuropePmcData } from './europepmc';
+import { parseSearchQuery, type SearchScope } from './onlineSearch';
 import {
   crossrefAuthors,
   crossrefReferences,
@@ -217,12 +218,24 @@ export function mergeEnriched(item: Item, input: MergeInput): Item {
   return base;
 }
 
-export async function searchWorks(query: string, settings: EnrichSettings, limit = 7): Promise<SearchResult[]> {
-  const q = cleanText(query);
-  if (!q) return [];
+export async function searchWorks(
+  query: string,
+  settings: EnrichSettings,
+  limit = 7,
+  scope: SearchScope = 'articles',
+): Promise<SearchResult[]> {
+  const parsed = parseSearchQuery(query);
+  const q = parsed.free;
+  if (!parsed.free && !parsed.title && !parsed.author && !parsed.year) return [];
+  const cleanFilter = (s: string) => s.replace(/[,|]+/g, ' ').trim();
+  const filters: string[] = [];
+  if (scope === 'books') filters.push('type:book');
+  if (parsed.title) filters.push(`title.search:${cleanFilter(parsed.title)}`);
+  if (parsed.author) filters.push(`raw_author_name.search:${cleanFilter(parsed.author)}`);
+  if (parsed.year) filters.push(`publication_year:${parsed.year}`);
   const out: SearchResult[] = [];
   try {
-    const results = await openalexSearch(q, limit, settings.mailto);
+    const results = await openalexSearch(q, limit, settings.mailto, filters.length ? filters.join(',') : undefined);
     for (const w of results) {
       out.push({
         openAlexId: openAlexIdOf(w.id) || undefined,
@@ -241,7 +254,12 @@ export async function searchWorks(query: string, settings: EnrichSettings, limit
     // cai para Crossref
   }
   if (!out.length) {
-    const results = await crossrefSearch(q, limit, settings.mailto);
+    const results = await crossrefSearch(q, limit, settings.mailto, {
+      scope,
+      title: parsed.title,
+      author: parsed.author,
+      year: parsed.year,
+    });
     for (const m of results) {
       out.push({
         doi: normalizeDoi(m.DOI) || undefined,
@@ -256,6 +274,27 @@ export async function searchWorks(query: string, settings: EnrichSettings, limit
     }
   }
   return out;
+}
+
+/** Resumo sob demanda para a busca online: Crossref (editora) e, se faltar, Europe PMC. */
+export async function fetchSearchAbstract(r: SearchResult, mailto = ''): Promise<string> {
+  if (r.abstract?.trim()) return r.abstract.trim();
+  if (!r.doi) return '';
+  try {
+    const cr = await crossrefWork(r.doi, mailto);
+    const raw = Array.isArray(cr?.abstract) ? cr.abstract[0] : cr?.abstract;
+    const abs = stripHtml(raw);
+    if (abs) return abs;
+  } catch {
+    // tenta Europe PMC
+  }
+  try {
+    const ep = await europepmcByDoi(r.doi, mailto);
+    if (ep?.abstract) return ep.abstract;
+  } catch {
+    // sem resumo
+  }
+  return '';
 }
 
 export interface EnrichOptions {

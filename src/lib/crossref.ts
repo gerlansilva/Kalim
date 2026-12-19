@@ -18,8 +18,28 @@ export async function crossrefWork(doi: string, mailto?: string): Promise<any | 
   return data?.message ?? null;
 }
 
-export async function crossrefSearch(query: string, rows = 6, mailto?: string): Promise<any[]> {
-  const url = withMailto(`${BASE}/works?query.bibliographic=${encodeURIComponent(query)}&rows=${rows}&select=DOI,title,author,issued,container-title,type,abstract,is-referenced-by-count,URL`, mailto);
+export interface CrossrefSearchOptions {
+  scope?: 'articles' | 'books';
+  title?: string;
+  author?: string;
+  year?: string;
+}
+
+export async function crossrefSearch(query: string, rows = 6, mailto?: string, opts: CrossrefSearchOptions = {}): Promise<any[]> {
+  const params = new URLSearchParams();
+  params.set('rows', String(rows));
+  const bib = query.trim() || [opts.title, opts.author, opts.year].filter(Boolean).join(' ') || 'a';
+  params.set('query.bibliographic', bib);
+  if (opts.title) params.set('query.title', opts.title);
+  if (opts.author) params.set('query.author', opts.author);
+  const filters: string[] = [];
+  if (opts.scope === 'books') filters.push('type:book');
+  if (opts.year && /^\d{4}$/.test(opts.year)) {
+    filters.push(`from-pub-date:${opts.year}-01-01`, `until-pub-date:${opts.year}-12-31`);
+  }
+  if (filters.length) params.set('filter', filters.join(','));
+  params.set('select', 'DOI,title,author,issued,container-title,type,abstract,is-referenced-by-count,URL');
+  const url = withMailto(`${BASE}/works?${params.toString()}`, mailto);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Crossref respondeu ${res.status}`);
   const data = await res.json();

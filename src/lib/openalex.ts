@@ -47,11 +47,16 @@ export async function openalexWorkById(id: string, mailto?: string): Promise<any
   return res.json();
 }
 
-export async function openalexSearch(query: string, perPage = 6, mailto?: string): Promise<any[]> {
-  const url = withMailto(
-    `${BASE}/works?search=${encodeURIComponent(query)}&per-page=${perPage}&select=id,doi,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,referenced_works_count,biblio,is_retracted`,
-    mailto,
+export async function openalexSearch(query: string, perPage = 6, mailto?: string, filter?: string): Promise<any[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set('search', query.trim());
+  if (filter) params.set('filter', filter);
+  params.set('per-page', String(perPage));
+  params.set(
+    'select',
+    'id,doi,title,display_name,publication_year,authorships,primary_location,type,cited_by_count,open_access,best_oa_location,referenced_works_count,biblio,is_retracted',
   );
+  const url = withMailto(`${BASE}/works?${params.toString()}`, mailto);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`OpenAlex respondeu ${res.status}`);
   const data = await res.json();

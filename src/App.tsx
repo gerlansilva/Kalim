@@ -167,6 +167,9 @@ export default function App() {
   type OpenDoc = { itemId: string; attachmentId: string; page?: number; find?: string };
   const [docs, setDocs] = useState<OpenDoc[]>([]);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
+  const [pdfMenu, setPdfMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const [rowPanel, setRowPanel] = useState<{ id: string; kind: 'abstract' | 'notes' | 'references' } | null>(null);
   useEffect(() => {
     if (!ctxMenu) return;
     const close = () => setCtxMenu(null);
@@ -175,6 +178,14 @@ export default function App() {
     window.addEventListener('scroll', close, true);
     return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', close); window.removeEventListener('scroll', close, true); };
   }, [ctxMenu]);
+  useEffect(() => {
+    if (!pdfMenu) return;
+    const close = () => setPdfMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', close); window.removeEventListener('scroll', close, true); };
+  }, [pdfMenu]);
   const [attachTo, setAttachTo] = useState<string | null>(null);
   const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
   const [newFolder, setNewFolder] = useState<{ parent: string } | null>(null);
@@ -795,7 +806,7 @@ export default function App() {
           let message = parts.join(', ') + '.';
           if (fetchOa && pdfAdded === 0 && attachedExisting === 0 && added > 0) {
             message += pdfBlocked
-              ? ' O PDF de acesso aberto existe, mas o site bloqueou o download automático; use “Buscar PDF” no item para abrir a página.'
+              ? ' O PDF de acesso aberto existe, mas o site bloqueou o download automático; use “Arquivo” no item para abrir a página ou buscar no Google.'
               : ' Nenhum PDF de acesso aberto encontrado.';
           }
           toast('success', message + (failed && lastError ? ' ' + lastError : ''));
@@ -830,7 +841,37 @@ export default function App() {
         const result = await commit((lib) => ({ ...lib, items: [...lib.items, final] }));
         if (result === 'ok') {
           setSelectedId(final.id);
-          toast('success', final.enrichedAt ? 'Trabalho adicionado e enriquecido.' : 'Trabalho adicionado (enriquecimento falhou; tente re-enriquecer).');
+          // Como o Paperpile faz por padrão: tenta baixar e anexar o PDF de acesso aberto.
+          let pdfAttached = false;
+          try {
+            const adapter = storageRef.current;
+            if (adapter) {
+              setBusy('Procurando PDF de acesso aberto…');
+              const { findPdf } = await import('./lib/findpdf');
+              const rpdf = await findPdf(final, settingsRef.current.mailto);
+              if (rpdf.file) {
+                setBusy('Enviando PDF…');
+                const att = await adapter.uploadPdf(rpdf.file, canonicalPdfName(final, rpdf.file.name));
+                const saved = await commit((lib) => ({
+                  ...lib,
+                  items: lib.items.map((it) =>
+                    it.id === final.id ? { ...it, attachments: [...it.attachments, att], modified: nowIso() } : it,
+                  ),
+                }));
+                pdfAttached = saved === 'ok';
+              }
+            }
+          } catch {
+            // sem PDF de acesso aberto: mantém só a referência
+          }
+          toast(
+            'success',
+            pdfAttached
+              ? 'Trabalho adicionado com PDF.'
+              : final.enrichedAt
+                ? 'Trabalho adicionado (sem PDF de acesso aberto).'
+                : 'Trabalho adicionado (enriquecimento falhou; tente re-enriquecer).',
+          );
         }
       });
     },
@@ -1707,24 +1748,29 @@ export default function App() {
 
   const findPdfFor = useCallback(
     async (item: Item) => {
-      toast('info', 'Procurando o PDF…');
-      const { findPdf } = await import('./lib/findpdf');
-      const r = await findPdf(item, settingsRef.current.mailto);
-      if (r.file) {
-        await addPdfs([r.file], item.id);
-        return;
+      if (pdfBusyId === item.id) return;
+      setPdfBusyId(item.id);
+      toast('info', 'Buscando PDF online…');
+      try {
+        const { findPdf } = await import('./lib/findpdf');
+        const r = await findPdf(item, settingsRef.current.mailto);
+        if (r.file) {
+          await addPdfs([r.file], item.id);
+          return;
+        }
+        toast(
+          'info',
+          r.page
+            ? 'PDF não encontrado. Use “Abrir página do artigo” ou “Buscar no Google” no menu Arquivo.'
+            : 'PDF não encontrado. Use “Buscar no Google” ou “Anexar PDF…” no menu Arquivo.',
+        );
+      } catch (e) {
+        toast('error', e instanceof Error ? e.message : 'Não foi possível buscar o PDF.');
+      } finally {
+        setPdfBusyId(null);
       }
-      if (r.page) {
-        window.open(r.page, '_blank', 'noopener');
-        toast('info', 'Não deu para baixar sozinho. Baixe o PDF na página aberta e solte aqui.');
-      } else {
-        toast('info', 'Não achei uma cópia aberta deste artigo.');
-      }
-      setSelectedId(item.id);
-      setAttachTo(item.id);
-      openAdd('pdf');
     },
-    [toast, addPdfs, openAdd],
+    [toast, addPdfs, pdfBusyId],
   );
 
 
@@ -1992,7 +2038,6 @@ export default function App() {
         className={
           'workspace' +
           (sideCollapsed ? ' side-collapsed' : '') +
-          (selectedId && centerTab === 'library' ? ' has-detail' : '') +
           (centerTab === 'home' ? ' is-home' : '') +
           (centerTab === 'matrix' ? ' is-matrix' : '')
         }
@@ -2428,22 +2473,6 @@ export default function App() {
                             <Icon name="star" size={13} />
                           </button>
                         </span>
-                        <span className="row-actions">
-                          <button
-                            type="button"
-                            className="row-more"
-                            title="Mais ações"
-                            aria-label={`Mais ações para ${it.title || 'item'}`}
-                            aria-haspopup="menu"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const r = e.currentTarget.getBoundingClientRect();
-                              setCtxMenu({ x: Math.max(8, Math.min(r.right - 214, window.innerWidth - 222)), y: Math.min(r.bottom + 4, window.innerHeight - 280), item: it });
-                            }}
-                          >
-                            <Icon name="more" size={16} />
-                          </button>
-                        </span>
                       </div>
                       {it.authors.length > 0 && (
                         <div className="item-authors" title={it.authors.map((a) => a.family || a.name).join(', ')}>
@@ -2489,26 +2518,54 @@ export default function App() {
                       <div className="item-tools">
                         <button
                           type="button"
-                          className={'item-tool' + (it.abstract?.trim() ? ' on' : '')}
-                          title={it.abstract?.trim() ? 'Ver resumo no painel' : 'Abrir painel para adicionar resumo'}
-                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                          className={'item-tool' + (it.abstract?.trim() || (rowPanel?.id === it.id && rowPanel.kind === 'abstract') ? ' on' : '')}
+                          title={it.abstract?.trim() ? 'Ver resumo' : 'Ver resumo / editar nos metadados'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRowPanel((cur) =>
+                              cur && cur.id === it.id && cur.kind === 'abstract' ? null : { id: it.id, kind: 'abstract' },
+                            );
+                          }}
                         >
                           <Icon name="book" size={13} /> Resumo
                         </button>
                         <button
                           type="button"
                           className={'item-tool' + (pdf ? ' on' : '')}
-                          title={pdf ? 'Abrir arquivo PDF' : 'Sem arquivo PDF'}
-                          disabled={!pdf}
-                          onClick={(e) => { e.stopPropagation(); if (pdf) openAttachment(it, pdf); }}
+                          title={
+                            pdf
+                              ? 'Abrir arquivo PDF'
+                              : 'Adicionar PDF: encontrar online, anexar, abrir página ou buscar no Google'
+                          }
+                          disabled={pdfBusyId === it.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (pdf) {
+                              openAttachment(it, pdf);
+                              return;
+                            }
+                            const r = e.currentTarget.getBoundingClientRect();
+                            setCtxMenu(null);
+                            setPdfMenu({
+                              x: Math.max(8, Math.min(r.left, window.innerWidth - 230)),
+                              y: Math.min(r.bottom + 4, window.innerHeight - 200),
+                              item: it,
+                            });
+                          }}
                         >
-                          <Icon name="paperclip" size={13} /> Arquivo
+                          {pdfBusyId === it.id ? <span className="meta-mini-spin" /> : <Icon name="paperclip" size={13} />}{' '}
+                          {pdfBusyId === it.id ? 'Buscando PDF…' : 'Arquivo'}
                         </button>
                         <button
                           type="button"
-                          className={'item-tool' + (note || annCount > 0 ? ' on' : '')}
-                          title={note || annCount > 0 ? 'Ver notas e comentários no painel' : 'Abrir painel para adicionar notas e comentários'}
-                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
+                          className={'item-tool' + (note || annCount > 0 || (rowPanel?.id === it.id && rowPanel.kind === 'notes') ? ' on' : '')}
+                          title={note || annCount > 0 ? 'Ver notas e comentários' : 'Ver notas / editar nos metadados'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRowPanel((cur) =>
+                              cur && cur.id === it.id && cur.kind === 'notes' ? null : { id: it.id, kind: 'notes' },
+                            );
+                          }}
                         >
                           <Icon name="comment" size={13} /> Comentário{annCount > 0 ? ` (${annCount})` : ''}
                         </button>
@@ -2522,7 +2579,7 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          className={'item-tool' + ((it.references?.length ?? 0) > 0 ? ' on' : '')}
+                          className={'item-tool' + ((it.references?.length ?? 0) > 0 || (rowPanel?.id === it.id && rowPanel.kind === 'references') ? ' on' : '')}
                           title={
                             (it.references?.length ?? 0) > 0
                               ? `Ver ${it.references!.length} referência(s) extraída(s) do PDF`
@@ -2533,7 +2590,9 @@ export default function App() {
                           disabled={!pdf && !(it.references?.length ?? 0)}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedId(it.id);
+                            setRowPanel((cur) =>
+                              cur && cur.id === it.id && cur.kind === 'references' ? null : { id: it.id, kind: 'references' },
+                            );
                             if (pdf && !(it.references?.length ?? 0)) void extractRefsFromPdf(it);
                           }}
                         >
@@ -2553,7 +2612,89 @@ export default function App() {
                         )}
                       </div>
                     </div>
+                    <span className="row-actions">
+                      <button
+                        type="button"
+                        className="row-more"
+                        title="Mais ações"
+                        aria-label={`Mais ações para ${it.title || 'item'}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setCtxMenu({ x: Math.max(8, Math.min(r.right - 214, window.innerWidth - 222)), y: Math.min(r.bottom + 4, window.innerHeight - 280), item: it });
+                        }}
+                      >
+                        <Icon name="more" size={16} />
+                      </button>
+                    </span>
                   </div>
+                  {rowPanel?.id === it.id && (
+                    <div className="row-panel" role="region" aria-label={`${rowPanel.kind === 'abstract' ? 'Resumo' : rowPanel.kind === 'notes' ? 'Comentários' : 'Referências'} de ${it.title || 'item'}`}>
+                      {rowPanel.kind === 'abstract' && (
+                        <>
+                          <div className="row-panel-head">
+                            <b><Icon name="book" size={13} /> Resumo</b>
+                            <button type="button" className="row-panel-act" onClick={(e) => { e.stopPropagation(); openEditMetadata(it); }}>
+                              <Icon name="edit" size={12} /> Editar
+                            </button>
+                          </div>
+                          {it.abstract?.trim() ? (
+                            <div className="row-panel-text">{it.abstract.trim()}</div>
+                          ) : (
+                            <div className="row-panel-empty">Sem resumo cadastrado. Clique em Editar para preencher nos metadados.</div>
+                          )}
+                        </>
+                      )}
+                      {rowPanel.kind === 'notes' && (
+                        <>
+                          <div className="row-panel-head">
+                            <b><Icon name="comment" size={13} /> Comentários</b>
+                            <button type="button" className="row-panel-act" onClick={(e) => { e.stopPropagation(); openEditMetadata(it); }}>
+                              <Icon name="edit" size={12} /> Editar
+                            </button>
+                          </div>
+                          {note ? (
+                            <div className="row-panel-text">{note}</div>
+                          ) : (
+                            <div className="row-panel-empty">Sem notas ou comentários. Clique em Editar para escrever nos metadados.</div>
+                          )}
+                          {annCount > 0 && (
+                            <div className="row-panel-extra">{annCount} marcação(ões) no PDF{annCount > 0 ? ' — abra o arquivo para ver os destaques.' : ''}</div>
+                          )}
+                        </>
+                      )}
+                      {rowPanel.kind === 'references' && (
+                        <>
+                          <div className="row-panel-head">
+                            <b><Icon name="doclist" size={13} /> Referências <em className="row-panel-count">{it.references?.length ?? 0}</em></b>
+                            {pdf && (
+                              <button
+                                type="button"
+                                className="row-panel-act"
+                                onClick={(e) => { e.stopPropagation(); void extractRefsFromPdf(it); }}
+                              >
+                                <Icon name="doclist" size={12} /> Ler referências do PDF
+                              </button>
+                            )}
+                          </div>
+                          {(it.references?.length ?? 0) > 0 ? (
+                            <ol className="row-ref-list">
+                              {it.references!.map((ref, i) => (
+                                <li key={i}>{ref}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            <div className="row-panel-empty">
+                              {pdf
+                                ? 'Nenhuma referência lida ainda. Use “Ler referências do PDF” para extrair a lista.'
+                                : 'Sem PDF anexado para extrair referências.'}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                   {expanded && childCount > 0 && (
                     <div className="item-children" role="group" aria-label={`Anexos e notas de ${it.title || 'item'}`}>
                       {it.attachments.map((a) => (
@@ -2573,8 +2714,11 @@ export default function App() {
                         <button
                           type="button"
                           className="child-row"
-                          onClick={(e) => { e.stopPropagation(); setSelectedId(it.id); }}
-                          title="Ver notas no painel do item"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRowPanel((cur) => (cur && cur.id === it.id && cur.kind === 'notes' ? null : { id: it.id, kind: 'notes' }));
+                          }}
+                          title="Ver notas do item"
                         >
                           <Icon name="paste" size={13} />
                           <span className="child-name">{note.replace(/\s+/g, ' ').slice(0, 110)}</span>
@@ -2594,39 +2738,6 @@ export default function App() {
           )}
         </section>
 
-        {centerTab === 'library' && (
-        <ItemDetail
-          item={selectedItem}
-          resetToken={reloadNonce}
-          mode={mode}
-          busy={!!busy}
-          onSave={saveItem}
-          onEnrich={handleSingleEnrich}
-          onDelete={(it) => setDeleteTarget({ kind: 'item', item: it })}
-          onRemoveAttachment={(it, att) => setDeleteTarget({ kind: 'attachment', item: it, attachment: att })}
-          onOpenAttachment={openAttachment}
-          onEditMetadata={openEditMetadata}
-          onOpenAddPdf={() => { openAdd('pdf'); setAttachTo(selectedId); }}
-          onFindPdf={(it) => void findPdfFor(it)}
-          onExtractRefs={extractRefsFromPdf}
-          onToggleFilter={toggleFilter}
-          onResolveMatch={resolveMatch}
-          isFilterActive={isFilterActive}
-          onBack={() => setSelectedId(null)}
-          folders={folders}
-          onToast={toast}
-          hasPrev={selectedIndex > 0}
-          hasNext={selectedIndex >= 0 && selectedIndex < filteredItems.length - 1}
-          onPrev={() => {
-            const prev = selectedIndex > 0 ? filteredItems[selectedIndex - 1] : null;
-            if (prev) setSelectedId(prev.id);
-          }}
-          onNext={() => {
-            const next = selectedIndex >= 0 ? filteredItems[selectedIndex + 1] : null;
-            if (next) setSelectedId(next.id);
-          }}
-        />
-        )}
       </main>
 
       {selectedIds.size > 0 && (
@@ -2892,7 +3003,7 @@ export default function App() {
         return (
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu" onClick={(e) => e.stopPropagation()}>
             {pdf && <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); openAttachment(it, pdf); }}><Icon name="file" size={14} /> Abrir PDF</button>}
-            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void findPdfFor(it); }}><Icon name="download" size={14} /> Buscar PDF</button>
+            <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void findPdfFor(it); }}><Icon name="download" size={14} /> Encontrar PDF online</button>
             <button type="button" role="menuitem" onClick={() => openEditMetadata(it)}><Icon name="edit" size={14} /> Editar metadados</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); void handleSingleEnrich(it); }}><Icon name="search" size={14} /> {it.enrichedAt ? 'Atualizar metadados' : 'Buscar metadados'}</button>
             <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); toggleImportant(it); }}><Icon name="star" size={14} /> Importante</button>
@@ -2908,6 +3019,46 @@ export default function App() {
             )}
             <hr />
             <button type="button" role="menuitem" className="danger" onClick={() => { setCtxMenu(null); setDeleteTarget({ kind: 'item', item: it }); }}><Icon name="trash" size={14} /> Excluir</button>
+          </div>
+        );
+      })()}
+      {pdfMenu && (() => {
+        const it = pdfMenu.item;
+        const page = it.url || (it.doi ? `https://doi.org/${it.doi}` : '');
+        const google = `https://www.google.com/search?q=${encodeURIComponent(`"${it.title || it.doi || ''}" filetype:pdf`)}`;
+        return (
+          <div className="ctx-menu pdf-menu" style={{ left: pdfMenu.x, top: pdfMenu.y }} role="menu" onClick={(e) => e.stopPropagation()}>
+            <div className="ctx-title">Adicionar PDF</div>
+            <button type="button" role="menuitem" onClick={() => { setPdfMenu(null); void findPdfFor(it); }}>
+              <Icon name="download" size={14} /> Encontrar PDF online
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setPdfMenu(null);
+                setAttachTo(it.id);
+                setSelectedId(it.id);
+                openAdd('pdf');
+              }}
+            >
+              <Icon name="paperclip" size={14} /> Anexar PDF…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!page}
+              onClick={() => { setPdfMenu(null); if (page) window.open(page, '_blank', 'noopener'); }}
+            >
+              <Icon name="external" size={14} /> Abrir página do artigo
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setPdfMenu(null); window.open(google, '_blank', 'noopener'); }}
+            >
+              <Icon name="search" size={14} /> Buscar no Google
+            </button>
           </div>
         );
       })()}

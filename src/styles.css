@@ -6778,3 +6778,5 @@ body { background: #f3f6f9; color: var(--cite-text); }
 .pdf-viewer .ann-card .ann-note-preview { order: 2; }
 .pdf-viewer .ann-card .ann-edit { order: 3; }
 .pdf-viewer .ann-card .ann-colors { order: 4; }
+.pv-card.active { z-index: 5; }
+.pv-card.menu-open { z-index: 20; }

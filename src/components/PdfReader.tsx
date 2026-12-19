@@ -692,7 +692,7 @@ function CommentCard({
   return (
     <div
       ref={boxRef}
-      className={'pv-card pv-c-' + ann.color + (active ? ' active' : '')}
+      className={'pv-card pv-c-' + ann.color + (active ? ' active' : '') + (menuOpen ? ' menu-open' : '')}
       style={{ top }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
